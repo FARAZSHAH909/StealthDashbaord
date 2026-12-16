@@ -11,6 +11,7 @@ export async function POST(request) {
   }
 
   try {
+    const idToken = request.headers.get("x-firebase-auth") || null;
     const body = await request.json();
     const { uploadToken, fileName, finalKeyBase64, folderName } = body || {};
 
@@ -27,6 +28,7 @@ export async function POST(request) {
       fileName: cleanName,
       finalKeyBase64,
       folderName: folderName || "Stealth_Backup",
+      firebaseIdToken: idToken,
     });
 
     return NextResponse.json({

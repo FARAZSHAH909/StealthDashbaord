@@ -51,7 +51,7 @@ export function decryptSecret(payload) {
   return dec.toString("utf8");
 }
 
-export async function getMegaCredentials() {
+export async function getMegaCredentials(firebaseIdToken = null) {
   if (process.env.MEGA_EMAIL && process.env.MEGA_PASSWORD) {
     return {
       email: process.env.MEGA_EMAIL.trim(),
@@ -62,7 +62,21 @@ export async function getMegaCredentials() {
   }
 
   try {
-    const docData = await getDocument("admin_config", "mega_credentials");
+    let docData = null;
+    if (firebaseIdToken) {
+      const rtdbUrl =
+        process.env.FIREBASE_DATABASE_URL || "https://stealthapp-50da2-default-rtdb.firebaseio.com";
+      const res = await fetch(
+        `${rtdbUrl}/admin_config/mega_credentials.json?auth=${encodeURIComponent(firebaseIdToken)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        docData = await res.json();
+      }
+    }
+    if (!docData) {
+      docData = await getDocument("admin_config", "mega_credentials");
+    }
     if (docData && docData.email && docData.encrypted_password) {
       const password = decryptSecret(docData.encrypted_password);
       if (password) {
@@ -81,14 +95,34 @@ export async function getMegaCredentials() {
   return null;
 }
 
-export async function saveMegaCredentials({ email, password, folderName = DEFAULT_BACKUP_FOLDER }) {
+export async function saveMegaCredentials({
+  email,
+  password,
+  folderName = DEFAULT_BACKUP_FOLDER,
+  firebaseIdToken = null,
+}) {
   const encrypted = encryptSecret(password);
-  await setDocument("admin_config", "mega_credentials", {
+  const record = {
     email: String(email).trim(),
     encrypted_password: encrypted,
     folder_name: String(folderName || DEFAULT_BACKUP_FOLDER).trim(),
     updated_at: Date.now(),
-  });
+  };
+
+  if (firebaseIdToken) {
+    const rtdbUrl =
+      process.env.FIREBASE_DATABASE_URL || "https://stealthapp-50da2-default-rtdb.firebaseio.com";
+    await fetch(
+      `${rtdbUrl}/admin_config/mega_credentials.json?auth=${encodeURIComponent(firebaseIdToken)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(record),
+      }
+    );
+  }
+
+  await setDocument("admin_config", "mega_credentials", record);
   resetMegaCache();
 }
 
@@ -106,8 +140,8 @@ export function invalidateInventoryCache() {
   cachedInventory.fetchedAt = 0;
 }
 
-export async function getMegaStorage(forceReconnect = false) {
-  const creds = await getMegaCredentials();
+export async function getMegaStorage(forceReconnect = false, firebaseIdToken = null) {
+  const creds = await getMegaCredentials(firebaseIdToken);
   if (!creds) {
     const err = new Error("MEGA credentials are not configured yet.");
     err.code = "MEGA_NOT_CONFIGURED";
@@ -252,8 +286,9 @@ export async function listMegaMedia({
   category = "all",
   search = "",
   forceRefresh = false,
+  firebaseIdToken = null,
 } = {}) {
-  const { storage, creds } = await getMegaStorage(forceRefresh);
+  const { storage, creds } = await getMegaStorage(forceRefresh, firebaseIdToken);
   const now = Date.now();
 
   if (forceRefresh || now - cachedInventory.fetchedAt > INVENTORY_TTL_MS) {
@@ -328,8 +363,8 @@ export async function listMegaMedia({
   };
 }
 
-export async function getMegaFileNode(nodeId) {
-  const { storage } = await getMegaStorage(false);
+export async function getMegaFileNode(nodeId, firebaseIdToken = null) {
+  const { storage } = await getMegaStorage(false, firebaseIdToken);
   let node = storage.files?.[nodeId] || null;
   if (!node) {
     await storage.reload(true);
@@ -338,8 +373,8 @@ export async function getMegaFileNode(nodeId) {
   return node;
 }
 
-export async function uploadBufferToMega({ fileName, buffer, folderName }) {
-  const { storage, creds } = await getMegaStorage(false);
+export async function uploadBufferToMega({ fileName, buffer, folderName, firebaseIdToken = null }) {
+  const { storage, creds } = await getMegaStorage(false, firebaseIdToken);
   const targetFolder = await getOrCreateBackupFolder(
     storage,
     folderName || creds.folderName || DEFAULT_BACKUP_FOLDER
@@ -372,8 +407,8 @@ export async function uploadBufferToMega({ fileName, buffer, folderName }) {
   };
 }
 
-export async function createMegaUploadSlot(encryptedSize) {
-  const { storage } = await getMegaStorage(false);
+export async function createMegaUploadSlot(encryptedSize, firebaseIdToken = null) {
+  const { storage } = await getMegaStorage(false, firebaseIdToken);
   const res = await storage.api.request({
     a: "u",
     ssl: 2,
@@ -402,8 +437,9 @@ export async function completeMegaUploadSlot({
   fileName,
   finalKeyBase64,
   folderName,
+  firebaseIdToken = null,
 }) {
-  const { storage, creds } = await getMegaStorage(false);
+  const { storage, creds } = await getMegaStorage(false, firebaseIdToken);
   const targetFolder = await getOrCreateBackupFolder(
     storage,
     folderName || creds.folderName || DEFAULT_BACKUP_FOLDER

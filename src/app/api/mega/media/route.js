@@ -15,6 +15,9 @@ export const GET = secureApiHandler({
     const search = params?.get("search") || "";
     const forceRefresh = params?.get("refresh") === "1";
 
+    const authHeader = request.headers.get("authorization") || "";
+    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+
     try {
       const data = await listMegaMedia({
         page,
@@ -22,6 +25,7 @@ export const GET = secureApiHandler({
         category,
         search,
         forceRefresh,
+        firebaseIdToken: idToken,
       });
       return NextResponse.json(data);
     } catch (err) {

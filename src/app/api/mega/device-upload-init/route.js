@@ -11,13 +11,14 @@ export async function POST(request) {
   }
 
   try {
+    const idToken = request.headers.get("x-firebase-auth") || null;
     const body = await request.json();
     const size = Number(body?.size || 0);
     if (!Number.isFinite(size) || size <= 0) {
       return NextResponse.json({ error: "Valid file size is required" }, { status: 400 });
     }
 
-    const slot = await createMegaUploadSlot(size);
+    const slot = await createMegaUploadSlot(size, idToken);
     return NextResponse.json({
       success: true,
       uploadUrl: slot.uploadUrl,

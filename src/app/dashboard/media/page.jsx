@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
+import { auth } from "@/lib/firebase/client";
 import { formatFullDateTime, formatTimeAgo } from "@/lib/utils/formatters";
 import {
   Image as ImageIcon,
@@ -48,6 +49,7 @@ export default function MegaMediaVaultPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [previewItem, setPreviewItem] = useState(null);
+  const [idToken, setIdToken] = useState("");
 
   // MEGA Credentials Modal State
   const [configOpen, setConfigOpen] = useState(false);
@@ -71,6 +73,9 @@ export default function MegaMediaVaultPage() {
       setError(null);
 
       try {
+        const currentToken = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+        if (currentToken) setIdToken(currentToken);
+
         const params = new URLSearchParams({
           page: String(targetPage),
           limit: String(PAGE_LIMIT),
@@ -81,6 +86,7 @@ export default function MegaMediaVaultPage() {
 
         const res = await fetch(`/api/mega/media?${params.toString()}`, {
           cache: "no-store",
+          headers: currentToken ? { Authorization: `Bearer ${currentToken}` } : {},
         });
         const data = await res.json();
 
@@ -144,9 +150,15 @@ export default function MegaMediaVaultPage() {
     setSavingConfig(true);
     setConfigMsg(null);
     try {
+      const currentToken = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+      if (currentToken) setIdToken(currentToken);
+
       const res = await fetch("/api/mega/config", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+        },
         body: JSON.stringify({
           email: megaEmail,
           password: megaPassword,
@@ -334,7 +346,9 @@ export default function MegaMediaVaultPage() {
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {items.map((item) => {
-                const fileUrl = `/api/mega/file/${encodeURIComponent(item.nodeId)}`;
+                const authSuffix = idToken ? `?auth=${encodeURIComponent(idToken)}` : "";
+                const fileUrl = `/api/mega/file/${encodeURIComponent(item.nodeId)}${authSuffix}`;
+                const downloadUrl = `/api/mega/file/${encodeURIComponent(item.nodeId)}?download=1${idToken ? `&auth=${encodeURIComponent(idToken)}` : ""}`;
                 const isPhoto = item.category === "photos" && !item.name.endsWith(".enc");
 
                 return (
@@ -392,7 +406,7 @@ export default function MegaMediaVaultPage() {
                         </button>
 
                         <a
-                          href={`${fileUrl}?download=1`}
+                          href={downloadUrl}
                           download={item.name}
                           className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 flex items-center gap-1 transition"
                         >
@@ -450,13 +464,13 @@ export default function MegaMediaVaultPage() {
             <div className="p-4 bg-[#0b141a] flex items-center justify-center max-h-[70vh] overflow-auto">
               {previewItem.category === "photos" && !previewItem.name.endsWith(".enc") ? (
                 <img
-                  src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                  src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}${idToken ? `?auth=${encodeURIComponent(idToken)}` : ""}`}
                   alt={previewItem.name}
                   className="max-h-[62vh] rounded-xl object-contain"
                 />
               ) : previewItem.category === "videos" ? (
                 <video
-                  src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                  src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}${idToken ? `?auth=${encodeURIComponent(idToken)}` : ""}`}
                   controls
                   autoPlay
                   className="w-full max-h-[62vh] rounded-xl"
@@ -465,7 +479,7 @@ export default function MegaMediaVaultPage() {
                 <div className="w-full py-10 px-4 flex flex-col items-center gap-4">
                   <Music className="w-12 h-12 text-amber-400" />
                   <audio
-                    src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                    src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}${idToken ? `?auth=${encodeURIComponent(idToken)}` : ""}`}
                     controls
                     autoPlay
                     className="w-full max-w-md"
@@ -479,7 +493,7 @@ export default function MegaMediaVaultPage() {
                   </p>
                   <div className="flex items-center justify-center gap-2">
                     <a
-                      href={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                      href={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}${idToken ? `?auth=${encodeURIComponent(idToken)}` : ""}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-4 py-2 text-xs font-semibold rounded-xl bg-blue-500/20 border border-blue-500/40 text-blue-300"
@@ -487,7 +501,7 @@ export default function MegaMediaVaultPage() {
                       Open in Browser
                     </a>
                     <a
-                      href={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}?download=1`}
+                      href={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}?download=1${idToken ? `&auth=${encodeURIComponent(idToken)}` : ""}`}
                       download={previewItem.name}
                       className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
                     >

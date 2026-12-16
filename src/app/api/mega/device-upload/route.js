@@ -14,6 +14,7 @@ export async function POST(request) {
     const rawName = request.headers.get("x-file-name") || `upload_${Date.now()}.bin`;
     const fileName = decodeURIComponent(rawName).replace(/[\\/:*?"<>|]+/g, "_");
     const folderName = request.headers.get("x-mega-folder") || "Stealth_Backup";
+    const idToken = request.headers.get("x-firebase-auth") || null;
 
     const arrayBuf = await request.arrayBuffer();
     const buffer = Buffer.from(arrayBuf);
@@ -25,6 +26,7 @@ export async function POST(request) {
       fileName,
       buffer,
       folderName,
+      firebaseIdToken: idToken,
     });
 
     return NextResponse.json({

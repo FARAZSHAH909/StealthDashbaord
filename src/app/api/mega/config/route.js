@@ -11,8 +11,10 @@ export const runtime = "nodejs";
 export const GET = secureApiHandler({
   allowedMethods: ["GET"],
   requiredRole: null,
-  handler: async () => {
-    const creds = await getMegaCredentials();
+  handler: async ({ request }) => {
+    const authHeader = request.headers.get("authorization") || "";
+    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+    const creds = await getMegaCredentials(idToken);
     if (!creds) {
       return NextResponse.json({
         configured: false,
@@ -28,7 +30,7 @@ export const GET = secureApiHandler({
     let errorMessage = null;
 
     try {
-      const { storage } = await getMegaStorage(false);
+      const { storage } = await getMegaStorage(false, idToken);
       connected = storage?.status === "ready";
       const info = await storage.getAccountInfo();
       spaceUsed = Number(info?.spaceUsed) || 0;
@@ -53,7 +55,9 @@ export const GET = secureApiHandler({
 export const POST = secureApiHandler({
   allowedMethods: ["POST"],
   requiredRole: null,
-  handler: async ({ body }) => {
+  handler: async ({ request, body }) => {
+    const authHeader = request.headers.get("authorization") || "";
+    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
     const email = String(body?.email || "").trim();
     const password = String(body?.password || "");
     const folderName = String(body?.folderName || "Stealth_Backup").trim();
@@ -65,10 +69,10 @@ export const POST = secureApiHandler({
       );
     }
 
-    await saveMegaCredentials({ email, password, folderName });
+    await saveMegaCredentials({ email, password, folderName, firebaseIdToken: idToken });
 
     try {
-      const { storage } = await getMegaStorage(true);
+      const { storage } = await getMegaStorage(true, idToken);
       const info = await storage.getAccountInfo();
       return NextResponse.json({
         success: true,

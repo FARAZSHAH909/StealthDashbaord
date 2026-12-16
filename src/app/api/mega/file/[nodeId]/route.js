@@ -39,11 +39,12 @@ export async function GET(request, context) {
     const sessionCookie =
       request.cookies.get("__Secure-AdminSession")?.value ||
       request.cookies.get("admin_session")?.value;
-    if (!sessionCookie) {
+    const idToken = request.nextUrl?.searchParams?.get("auth") || null;
+    if (!sessionCookie && !idToken) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    const fileNode = await getMegaFileNode(nodeId);
+    const fileNode = await getMegaFileNode(nodeId, idToken);
     if (!fileNode || fileNode.directory) {
       return NextResponse.json({ error: "File not found in MEGA" }, { status: 404 });
     }
