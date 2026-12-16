@@ -1,168 +1,16 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { ref, onValue } from "firebase/database";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database, auth } from "@/lib/firebase/client";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
 import { decryptVaultField } from "@/lib/encryption/vaultDecryptor";
+import {
+  parseScreenItems,
+  mergeSnapshotsIntoThreads,
+} from "@/lib/accessibility/accessibilityParser";
 
-const UI_CHROME_NOISE = new Set([
-  "navigate up",
-  "back",
-  "more options",
-  "emoji",
-  "attach",
-  "camera",
-  "voice message",
-  "voice call",
-  "video call",
-  "send",
-  "search",
-  "close",
-  "clear query",
-  "double tap to activate",
-  "switch to",
-  "unread",
-  "delivered",
-  "read",
-  "seen",
-  "sent",
-]);
-
-const TIME_ONLY_REGEX = /^(\d{1,2}:\d{2}\s?(?:am|pm)?|\d{1,2}:\d{2})$/i;
-
-function isUiNoise(text) {
-  if (!text) return true;
-  const norm = text.trim().toLowerCase();
-  if (!norm) return true;
-  if (UI_CHROME_NOISE.has(norm)) return true;
-  if (/^hint:/i.test(norm)) return false;
-  return false;
-}
-
-function isMediaItemText(text, role) {
-  if (role && role.startsWith("media")) return true;
-  return /^\[(media|photo|video|photo\/media|gif|sticker|voice|audio)/i.test(text || "");
-}
-
-function cleanMediaLabel(text) {
-  return String(text || "")
-    .replace(/^\[(media|photo\/media)\]\s*/i, "")
-    .trim();
-}
-
-function buildReadableModel(rawItems, rawTexts, appPackage, windowTitle) {
-  const sourceItems =
-    Array.isArray(rawItems) && rawItems.length > 0
-      ? rawItems.map((it) => ({
-          text: String(it?.t || "").trim(),
-          role: String(it?.role || "content"),
-          editable: Boolean(it?.edit),
-          viewId: String(it?.id || ""),
-          y: Number(it?.y) || 0,
-          x: Number(it?.x) || 0,
-        }))
-      : (rawTexts || []).map((t, idx) => ({
-          text: String(t || "").trim(),
-          role: idx === 0 ? "header" : "content",
-          editable: false,
-          viewId: "",
-          y: idx * 40,
-          x: 0,
-        }));
-
-  const readableEntries = [];
-  const headerLines = [];
-  const inputDrafts = [];
-
-  for (const item of sourceItems) {
-    if (!item.text || isUiNoise(item.text)) continue;
-
-    // Attach isolated timestamps (e.g. "12:45 PM") onto the immediately preceding bubble
-    if (TIME_ONLY_REGEX.test(item.text)) {
-      if (readableEntries.length > 0 && !readableEntries[readableEntries.length - 1].time) {
-        readableEntries[readableEntries.length - 1].time = item.text;
-      }
-      continue;
-    }
-
-    if (item.role === "input" || item.editable || item.text.startsWith("hint:")) {
-      const cleanedDraft = item.text.replace(/^hint:/i, "").trim();
-      if (cleanedDraft && !inputDrafts.includes(cleanedDraft)) {
-        inputDrafts.push(cleanedDraft);
-      }
-      continue;
-    }
-
-    if (item.role === "header") {
-      if (
-        item.text !== windowTitle &&
-        !headerLines.includes(item.text) &&
-        item.text.length <= 120
-      ) {
-        headerLines.push(item.text);
-      }
-      continue;
-    }
-
-    const isMedia = isMediaItemText(item.text, item.role);
-    const displayText = isMedia ? cleanMediaLabel(item.text) || "Photo / Media item" : item.text;
-
-    // Avoid duplicating exact consecutive message text
-    const prev = readableEntries[readableEntries.length - 1];
-    if (prev && prev.text === displayText && prev.role === item.role) {
-      continue;
-    }
-
-    readableEntries.push({
-      text: displayText,
-      role: item.role, // "incoming" | "outgoing" | "media" | "media_incoming" | "media_outgoing" | "content"
-      isMedia,
-      time: "",
-      viewId: item.viewId,
-    });
-  }
-
-  const pkgLower = (appPackage || "").toLowerCase();
-  const isChatApp =
-    pkgLower.includes("whatsapp") ||
-    pkgLower.includes("instagram") ||
-    pkgLower.includes("telegram") ||
-    pkgLower.includes("messaging") ||
-    pkgLower.includes("mms") ||
-    pkgLower.includes("orca") ||
-    pkgLower.includes("discord") ||
-    pkgLower.includes("snapchat");
-
-  const hasDirectionalBubbles = readableEntries.some(
-    (e) =>
-      e.role === "incoming" ||
-      e.role === "outgoing" ||
-      e.role === "media_incoming" ||
-      e.role === "media_outgoing"
-  );
-
-  const isChatScreen = isChatApp && hasDirectionalBubbles;
-
-  // Build concise human-readable preview line for sidebar/list
-  const lastContentEntry =
-    [...readableEntries].reverse().find((e) => !TIME_ONLY_REGEX.test(e.text)) ||
-    readableEntries[readableEntries.length - 1];
-
-  const previewLine = lastContentEntry
-    ? `${lastContentEntry.isMedia ? "[Media] " : ""}${lastContentEntry.text}`
-    : inputDrafts[0]
-    ? `Draft: ${inputDrafts[0]}`
-    : headerLines[0] || "Screen active";
-
-  return {
-    isChatScreen,
-    headerLines,
-    readableEntries,
-    inputDrafts,
-    previewLine,
-  };
-}
+const MAX_EVENTS_IN_MEMORY = 600;
 
 function parseAccessibilitySnapshot(val, selectedDeviceId) {
   const events = [];
@@ -227,7 +75,11 @@ function parseAccessibilitySnapshot(val, selectedDeviceId) {
 
   events.sort((a, b) => b.timestamp - a.timestamp);
   statuses.sort((a, b) => b.updatedAt - a.updatedAt);
-  return { events, statuses };
+
+  return {
+    events: events.slice(0, MAX_EVENTS_IN_MEMORY),
+    statuses,
+  };
 }
 
 function safeParsePayloadJson(text) {
@@ -241,6 +93,12 @@ function safeParsePayloadJson(text) {
   }
 }
 
+function buildSnapshotSignature(parsed) {
+  const topTs = parsed.events[0]?.timestamp || 0;
+  const statusTs = parsed.statuses[0]?.updatedAt || 0;
+  return `${parsed.events.length}:${topTs}:${parsed.statuses.length}:${statusTs}`;
+}
+
 export function useAccessibilityData(selectedDeviceId = null) {
   const [rawEvents, setRawEvents] = useState([]);
   const [deviceStatuses, setDeviceStatuses] = useState([]);
@@ -250,11 +108,19 @@ export function useAccessibilityData(selectedDeviceId = null) {
   const [error, setError] = useState(null);
 
   const { cryptoKey } = useKeyVault();
+  const decryptionCacheRef = useRef(new Map());
+  const lastSignatureRef = useRef("");
+
+  // Clear decryption cache only if cryptoKey identity explicitly changes
+  useEffect(() => {
+    decryptionCacheRef.current.clear();
+  }, [cryptoKey]);
 
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
     setError(null);
+    lastSignatureRef.current = "";
 
     const connRef = ref(database, ".info/connected");
     const unsubConn = onValue(connRef, (snap) => {
@@ -265,43 +131,50 @@ export function useAccessibilityData(selectedDeviceId = null) {
       ? `accessibility_logs/${selectedDeviceId}`
       : "accessibility_logs";
 
-    const fetchImmediateRest = async () => {
+    const applyParsedIfChanged = (parsed) => {
+      const sig = buildSnapshotSignature(parsed);
+      if (sig === lastSignatureRef.current) return;
+      lastSignatureRef.current = sig;
+      setRawEvents(parsed.events);
+      setDeviceStatuses(parsed.statuses);
+    };
+
+    const fetchRestBackup = async () => {
       try {
         const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
         const authParam = token ? `?auth=${token}` : "";
         const url = `https://stealthapp-50da2-default-rtdb.firebaseio.com/${dbPath}.json${authParam}`;
         const res = await fetch(url);
         const data = await res.json();
-        if (isMounted && data && typeof data === "object" && !data.error) {
-          const parsed = parseAccessibilitySnapshot(data, selectedDeviceId);
-          setRawEvents(parsed.events);
-          setDeviceStatuses(parsed.statuses);
+        if (!isMounted) return;
+        if (data && typeof data === "object" && !data.error) {
+          applyParsedIfChanged(parseAccessibilitySnapshot(data, selectedDeviceId));
           setLoading(false);
-        } else if (isMounted && data === null) {
-          setRawEvents([]);
-          setDeviceStatuses([]);
+        } else if (data === null) {
+          applyParsedIfChanged({ events: [], statuses: [] });
           setLoading(false);
         }
       } catch {
-        // Real-time WebSocket handles updates
+        // Real-time WebSocket handles live updates
       }
     };
 
-    fetchImmediateRest();
+    fetchRestBackup();
 
+    // Gentle 12s backup sync (only triggers React state update if data signature changed)
     const pollInterval = setInterval(() => {
-      if (isMounted) fetchImmediateRest();
-    }, 4000);
+      if (isMounted) fetchRestBackup();
+    }, 12000);
 
-    const dbRef = ref(database, dbPath);
+    const baseRef = ref(database, dbPath);
+    const dbTarget = selectedDeviceId ? query(baseRef, limitToLast(400)) : baseRef;
+
     const unsubDb = onValue(
-      dbRef,
+      dbTarget,
       (snapshot) => {
         if (!isMounted) return;
         try {
-          const parsed = parseAccessibilitySnapshot(snapshot.val(), selectedDeviceId);
-          setRawEvents(parsed.events);
-          setDeviceStatuses(parsed.statuses);
+          applyParsedIfChanged(parseAccessibilitySnapshot(snapshot.val(), selectedDeviceId));
           setLoading(false);
           setError(null);
         } catch (err) {
@@ -324,17 +197,23 @@ export function useAccessibilityData(selectedDeviceId = null) {
     };
   }, [selectedDeviceId]);
 
+  // Cached incremental decryption: decrypts each event once in O(1) lookup on subsequent updates
   useEffect(() => {
     let isCancelled = false;
 
-    async function decryptAll() {
+    async function decryptIncremental() {
       if (!rawEvents.length) {
         if (!isCancelled) setRecords([]);
         return;
       }
 
+      const cache = decryptionCacheRef.current;
       const out = await Promise.all(
         rawEvents.map(async (item) => {
+          const cacheKey = `${item.deviceId}:${item.id}:${item.contentHash || item.timestamp}`;
+          const cached = cache.get(cacheKey);
+          if (cached) return cached;
+
           let windowTitle = "";
           let texts = [];
           let items = [];
@@ -374,9 +253,9 @@ export function useAccessibilityData(selectedDeviceId = null) {
           }
 
           const finalTitle = windowTitle || "Active Screen";
-          const readable = buildReadableModel(items, texts, item.appPackage, finalTitle);
+          const readable = parseScreenItems(items, texts, item.appPackage, finalTitle);
 
-          return {
+          const result = {
             ...item,
             windowTitle: finalTitle,
             texts,
@@ -387,6 +266,14 @@ export function useAccessibilityData(selectedDeviceId = null) {
             isDecrypted,
             readable,
           };
+
+          // Keep cache bounded to prevent unbounded growth in long-running tabs
+          if (cache.size > MAX_EVENTS_IN_MEMORY * 2) {
+            const oldestKey = cache.keys().next().value;
+            cache.delete(oldestKey);
+          }
+          cache.set(cacheKey, result);
+          return result;
         })
       );
 
@@ -395,11 +282,13 @@ export function useAccessibilityData(selectedDeviceId = null) {
       }
     }
 
-    decryptAll();
+    decryptIncremental();
     return () => {
       isCancelled = true;
     };
   }, [rawEvents, cryptoKey]);
+
+  const threads = useMemo(() => mergeSnapshotsIntoThreads(records), [records]);
 
   const stats = useMemo(() => {
     const uniqueApps = new Set(records.map((r) => r.appPackage)).size;
@@ -407,27 +296,23 @@ export function useAccessibilityData(selectedDeviceId = null) {
       ...records.map((r) => r.deviceId),
       ...deviceStatuses.map((s) => s.deviceId),
     ]).size;
-    const totalButtons = records.reduce(
-      (sum, r) => sum + (r.buttons.length || r.buttonCount || 0),
-      0
-    );
-    const totalTexts = records.reduce(
-      (sum, r) => sum + (r.readable?.readableEntries?.length || r.texts.length || 0),
-      0
-    );
+    const totalCleanLines = threads.reduce((sum, t) => sum + t.stitchedItems.length, 0);
+    const totalNoiseLines = threads.reduce((sum, t) => sum + t.noiseItems.length, 0);
     const activeDevices = deviceStatuses.filter((s) => s.loggingActive).length;
 
     return {
       totalEvents: records.length,
+      totalThreads: threads.length,
       uniqueApps,
       uniqueDevices,
       activeDevices,
-      totalButtons,
-      totalTexts,
+      totalCleanLines,
+      totalNoiseLines,
     };
-  }, [records, deviceStatuses]);
+  }, [records, threads, deviceStatuses]);
 
   return {
+    threads,
     records,
     deviceStatuses,
     stats,
