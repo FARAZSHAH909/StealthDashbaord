@@ -24,6 +24,7 @@ import {
   Contact,
   Image,
   MapPin,
+  Eye,
 } from "lucide-react";
 import { HARDENED_ROUTES, REVERSE_ROUTE_MAP } from "@/lib/security/routesConfig";
 
@@ -35,6 +36,7 @@ const NAV_ITEMS = [
   { label: "Contacts Vault", href: HARDENED_ROUTES.CONTACTS_VAULT, icon: Contact },
   { label: "Media Vault", href: HARDENED_ROUTES.MEDIA_VAULT, icon: Image },
   { label: "Live Location", href: HARDENED_ROUTES.LIVE_LOCATION, icon: MapPin },
+  { label: "Screen Monitor", href: HARDENED_ROUTES.ACCESSIBILITY_MONITOR, icon: Eye },
   { label: "Devices", href: HARDENED_ROUTES.DEVICES, icon: Smartphone },
   { label: "Applications", href: HARDENED_ROUTES.APPLICATIONS, icon: Layers },
   { label: "App Releases", href: HARDENED_ROUTES.APP_UPDATES, icon: DownloadCloud },

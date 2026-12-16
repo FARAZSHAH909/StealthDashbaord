@@ -1,8 +1,11 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
-import { KeyRound, Lock, Unlock, Shield, Menu, Radio, Smartphone } from "lucide-react";
+import { HARDENED_ROUTES, REVERSE_ROUTE_MAP } from "@/lib/security/routesConfig";
+import { Lock, Unlock, Menu, Smartphone, Eye } from "lucide-react";
 
 export default function Header({
   title = "Overview",
@@ -13,7 +16,12 @@ export default function Header({
   onOpenKeyModal,
   onToggleSidebar,
 }) {
+  const pathname = usePathname();
   const { isUnlocked, keyFingerprint } = useKeyVault();
+  const isScreenMonitorActive =
+    pathname === HARDENED_ROUTES.ACCESSIBILITY_MONITOR ||
+    REVERSE_ROUTE_MAP[pathname] === HARDENED_ROUTES.ACCESSIBILITY_MONITOR ||
+    pathname?.includes("/dashboard/accessibility");
 
   return (
     <header className="h-16 px-4 sm:px-6 bg-[#111b21] border-b border-[#222d34] flex items-center justify-between z-20">
@@ -38,8 +46,21 @@ export default function Header({
         </div>
       </div>
 
-      {/* Controls: Device selector & Vault button */}
+      {/* Controls: Screen Monitor Header Link, Device selector & Vault button */}
       <div className="flex items-center gap-2 sm:gap-3">
+        <Link
+          href={HARDENED_ROUTES.ACCESSIBILITY_MONITOR}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs ${
+            isScreenMonitorActive
+              ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-300"
+              : "bg-[#202c33] border-[#2a3942] text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
+          }`}
+          title="Open Full Screen Accessibility Monitor"
+        >
+          <Eye className="w-3.5 h-3.5 text-cyan-400" />
+          <span className="hidden sm:inline">Screen Monitor</span>
+          <span className="sm:hidden">Screen</span>
+        </Link>
         {/* Device selector */}
         {devices.length > 0 && (
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#202c33] border border-[#2a3942] text-xs">

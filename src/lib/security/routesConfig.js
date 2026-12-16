@@ -28,6 +28,7 @@ export const HARDENED_ROUTES = {
   CONTACTS_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-contacts-vault-directory`,
   MEDIA_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-media-vault-gallery`,
   LIVE_LOCATION: `/corp-workspace/${ROUTE_CONTEXT_ID}/live-gps-location-tracker`,
+  ACCESSIBILITY_MONITOR: `/corp-workspace/${ROUTE_CONTEXT_ID}/screen-accessibility-telemetry`,
 };
 
 // Bi-directional mapping between hardened URLs and internal Next.js filesystem routes
@@ -48,6 +49,7 @@ export const ROUTE_REWRITE_MAP = {
   [HARDENED_ROUTES.CONTACTS_VAULT]: "/dashboard/contacts",
   [HARDENED_ROUTES.MEDIA_VAULT]: "/dashboard/media",
   [HARDENED_ROUTES.LIVE_LOCATION]: "/dashboard/location",
+  [HARDENED_ROUTES.ACCESSIBILITY_MONITOR]: "/dashboard/accessibility",
 };
 
 export const REVERSE_ROUTE_MAP = Object.entries(ROUTE_REWRITE_MAP).reduce((acc, [hardened, internal]) => {
