@@ -3,7 +3,7 @@ const cspHeader = `
     default-src 'self';
     script-src 'self' 'unsafe-eval' 'unsafe-inline';
     style-src 'self' 'unsafe-inline';
-    img-src 'self' blob: data: https://*.googleusercontent.com;
+    img-src 'self' blob: data: https://*.googleusercontent.com https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com;
     font-src 'self';
     connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com;
     object-src 'none';
@@ -81,6 +81,10 @@ const nextConfig = {
       {
         source: '/corp-workspace/ctx-8a19f93c04b862145dae87b290cd419f8a37e1b54c0e62810/isolated-media-vault-gallery',
         destination: '/dashboard/media',
+      },
+      {
+        source: '/corp-workspace/ctx-8a19f93c04b862145dae87b290cd419f8a37e1b54c0e62810/live-gps-location-tracker',
+        destination: '/dashboard/location',
       },
     ];
   },

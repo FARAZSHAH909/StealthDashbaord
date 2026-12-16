@@ -80,7 +80,7 @@ function applySecurityHeaders(response, isProtectedAdminRoute = false) {
     default-src 'self';
     script-src ${scriptPolicy};
     style-src 'self' 'unsafe-inline';
-    img-src 'self' blob: data: https://*.googleusercontent.com;
+    img-src 'self' blob: data: https://*.googleusercontent.com https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com;
     font-src 'self';
     connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com;
     object-src 'none';
