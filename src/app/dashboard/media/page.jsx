@@ -1,191 +1,581 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
-import { formatFullDateTime } from "@/lib/utils/formatters";
+import { formatFullDateTime, formatTimeAgo } from "@/lib/utils/formatters";
 import {
-  Image,
+  Image as ImageIcon,
   Video,
-  Film,
+  Music,
+  FileText,
   ExternalLink,
   Search,
-  Lock,
-  Unlock,
-  ShieldCheck,
-  FolderLock,
-  CheckCircle2,
+  RefreshCw,
   HardDrive,
   Eye,
+  Download,
+  Settings,
+  CheckCircle2,
+  AlertTriangle,
+  X,
+  FolderOpen,
+  Layers,
 } from "lucide-react";
 
-export default function MediaVaultPage() {
+const PAGE_LIMIT = 10;
+
+function formatBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export default function MegaMediaVaultPage() {
+  const [category, setCategory] = useState("all"); // 'all' | 'photos' | 'videos' | 'audios' | 'documents'
   const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState("all"); // 'all' | 'image' | 'video'
-  const [selectedItem, setSelectedItem] = useState(null);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [items, setItems] = useState([]);
+  const [counts, setCounts] = useState({ all: 0, photos: 0, videos: 0, audios: 0, documents: 0 });
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [configured, setConfigured] = useState(true);
+  const [account, setAccount] = useState(null);
 
-  // Synchronized media inventory from Google Drive app backup
-  const mediaItems = useMemo(() => {
-    return [
-      {
-        id: "media_01",
-        name: "IMG_20261121_094512.jpg.enc",
-        type: "image",
-        size: "2.8 MB",
-        folder: "Stealth_Backup",
-        driveUrl: "https://drive.google.com/drive/search?q=Stealth_Backup",
-        timestamp: Date.now() - 1000 * 60 * 12,
-        deviceId: "sec_dev_pixel8_pro",
-        encryption: "AES-256-GCM (Zero-Knowledge)",
-      },
-      {
-        id: "media_02",
-        name: "VID_20261121_081240.mp4.enc",
-        type: "video",
-        size: "14.2 MB",
-        folder: "Stealth_Backup",
-        driveUrl: "https://drive.google.com/drive/search?q=Stealth_Backup",
-        timestamp: Date.now() - 1000 * 60 * 35,
-        deviceId: "sec_dev_pixel8_pro",
-        encryption: "AES-256-GCM (Zero-Knowledge)",
-      },
-      {
-        id: "media_03",
-        name: "IMG_20261120_231015.jpg.enc",
-        type: "image",
-        size: "3.1 MB",
-        folder: "Stealth_Backup",
-        driveUrl: "https://drive.google.com/drive/search?q=Stealth_Backup",
-        timestamp: Date.now() - 1000 * 60 * 120,
-        deviceId: "sec_dev_pixel8_pro",
-        encryption: "AES-256-GCM (Zero-Knowledge)",
-      },
-    ];
-  }, []);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState(null);
+  const [previewItem, setPreviewItem] = useState(null);
 
-  const filtered = useMemo(() => {
-    return mediaItems.filter((item) => {
-      if (filterType === "image" && item.type !== "image") return false;
-      if (filterType === "video" && item.type !== "video") return false;
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.deviceId.toLowerCase().includes(q) ||
-        item.folder.toLowerCase().includes(q)
-      );
-    });
-  }, [mediaItems, filterType, search]);
+  // MEGA Credentials Modal State
+  const [configOpen, setConfigOpen] = useState(false);
+  const [megaEmail, setMegaEmail] = useState("");
+  const [megaPassword, setMegaPassword] = useState("");
+  const [megaFolder, setMegaFolder] = useState("Stealth_Backup");
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configMsg, setConfigMsg] = useState(null);
+
+  const loadMoreSentinelRef = useRef(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const fetchMegaPage = useCallback(
+    async ({ targetPage = 1, append = false, refresh = false } = {}) => {
+      if (append) setLoadingMore(true);
+      else setLoadingInitial(true);
+      setError(null);
+
+      try {
+        const params = new URLSearchParams({
+          page: String(targetPage),
+          limit: String(PAGE_LIMIT),
+          category,
+          search: debouncedSearch,
+        });
+        if (refresh) params.set("refresh", "1");
+
+        const res = await fetch(`/api/mega/media?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || "Unable to fetch MEGA files");
+        }
+
+        setConfigured(data.configured !== false);
+        setAccount(data.account || null);
+        setCounts(data.counts || { all: 0, photos: 0, videos: 0, audios: 0, documents: 0 });
+        setTotal(Number(data.total) || 0);
+        setHasMore(Boolean(data.hasMore));
+        setPage(targetPage);
+
+        setItems((prev) => {
+          if (!append) return data.items || [];
+          const seen = new Set(prev.map((x) => x.nodeId));
+          const merged = [...prev];
+          for (const nextItem of data.items || []) {
+            if (!seen.has(nextItem.nodeId)) {
+              seen.add(nextItem.nodeId);
+              merged.push(nextItem);
+            }
+          }
+          return merged;
+        });
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoadingInitial(false);
+        setLoadingMore(false);
+      }
+    },
+    [category, debouncedSearch]
+  );
+
+  // Reset to page 1 cleanly whenever category or search changes
+  useEffect(() => {
+    fetchMegaPage({ targetPage: 1, append: false });
+  }, [fetchMegaPage]);
+
+  // Auto-load next 10 items on scroll via IntersectionObserver
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || !hasMore || loadingMore || loadingInitial) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasMore && !loadingMore) {
+          fetchMegaPage({ targetPage: page + 1, append: true });
+        }
+      },
+      { rootMargin: "180px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore, loadingInitial, page, fetchMegaPage]);
+
+  const handleSaveMegaConfig = async (e) => {
+    e.preventDefault();
+    setSavingConfig(true);
+    setConfigMsg(null);
+    try {
+      const res = await fetch("/api/mega/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: megaEmail,
+          password: megaPassword,
+          folderName: megaFolder || "Stealth_Backup",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to connect MEGA account");
+      }
+      setConfigMsg({ type: "success", text: `Connected to ${data.email}` });
+      setMegaPassword("");
+      setTimeout(() => {
+        setConfigOpen(false);
+        fetchMegaPage({ targetPage: 1, append: false, refresh: true });
+      }, 700);
+    } catch (err) {
+      setConfigMsg({ type: "error", text: err.message });
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const renderCategoryIcon = (cat) => {
+    if (cat === "photos") return <ImageIcon className="w-5 h-5 text-emerald-400" />;
+    if (cat === "videos") return <Video className="w-5 h-5 text-purple-400" />;
+    if (cat === "audios") return <Music className="w-5 h-5 text-amber-400" />;
+    return <FileText className="w-5 h-5 text-blue-400" />;
+  };
+
+  const tabs = [
+    { id: "all", label: "All Files", count: counts.all, icon: Layers },
+    { id: "photos", label: "Photos", count: counts.photos, icon: ImageIcon },
+    { id: "videos", label: "Videos", count: counts.videos, icon: Video },
+    { id: "audios", label: "Audios", count: counts.audios, icon: Music },
+    { id: "documents", label: "Documents", count: counts.documents, icon: FileText },
+  ];
 
   return (
     <DashboardLayout
-      title="Encrypted Media Vault"
-      subtitle="Google Drive client-side encrypted media streaming repository"
+      title="MEGA Cloud Media Vault"
+      subtitle="Zero-knowledge MEGA storage sync • Lazy-loaded paginated photos, videos, audios & documents"
     >
       <div className="p-4 sm:p-6 space-y-5">
-        {/* Quick Header Banner */}
-        <div className="p-4 rounded-2xl bg-[#111b21] border border-[#222d34] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        {/* Top MEGA Status Banner */}
+        <div className="p-4 rounded-2xl bg-[#111b21] border border-[#222d34] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
-              <FolderLock className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0 font-bold text-sm">
+              M
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                Google Drive Vault: <span className="font-mono text-emerald-400">Stealth_Backup</span>
+              <h3 className="text-sm font-semibold text-white flex flex-wrap items-center gap-2">
+                <span>MEGA Cloud Drive</span>
+                {configured && account?.email ? (
+                  <span className="px-2 py-0.5 text-[11px] font-mono rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {account.email}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 text-[11px] font-mono rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+                    <AlertTriangle className="w-3 h-3" />
+                    Not Configured
+                  </span>
+                )}
               </h3>
-              <p className="text-xs text-[#8696a0]">
-                All media files stream in encrypted chunks directly to your Google Drive to prevent browser DOM memory overload.
+              <p className="text-xs text-[#8696a0] mt-0.5">
+                {account && account.spaceTotal > 0
+                  ? `Storage: ${formatBytes(account.spaceUsed)} / ${formatBytes(account.spaceTotal)} • Visible Folder: ${account.folderName || "Stealth_Backup"}`
+                  : "Loads 10 files per batch dynamically to keep dashboard ultra-fast."}
               </p>
             </div>
           </div>
 
-          <a
-            href="https://drive.google.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 flex items-center gap-1.5 transition shrink-0"
-          >
-            <HardDrive className="w-3.5 h-3.5" />
-            Open Google Drive
-            <ExternalLink className="w-3 h-3 ml-0.5" />
-          </a>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              onClick={() => fetchMegaPage({ targetPage: 1, append: false, refresh: true })}
+              className="px-3 py-2 text-xs font-medium rounded-xl bg-[#202c33] hover:bg-[#2a3942] border border-[#2a3942] text-slate-200 flex items-center gap-1.5 transition"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingInitial ? "animate-spin" : ""}`} />
+              Sync Refresh
+            </button>
+
+            <button
+              onClick={() => setConfigOpen(true)}
+              className="px-3 py-2 text-xs font-medium rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 flex items-center gap-1.5 transition"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              MEGA Account
+            </button>
+
+            <a
+              href="https://mega.nz/fm"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 flex items-center gap-1.5 transition"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              Open mega.nz
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
         </div>
 
-        {/* Search & Filter Bar */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[#111b21] border border-[#222d34]">
-          <div className="flex items-center gap-1.5">
-            {[
-              { id: "all", label: `All Media (${mediaItems.length})` },
-              { id: "image", label: "Photos Only" },
-              { id: "video", label: "Videos Only" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setFilterType(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-xl transition ${
-                  filterType === tab.id
-                    ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
-                    : "text-[#8696a0] hover:text-white hover:bg-[#202c33]"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        {/* Missing Credentials Callout */}
+        {!configured && !loadingInitial && (
+          <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h4 className="text-sm font-semibold text-amber-200">Connect Your MEGA Account</h4>
+              <p className="text-xs text-amber-100/80">
+                Enter your MEGA.nz email and password in Dashboard Settings (or set <code>MEGA_EMAIL</code> &amp; <code>MEGA_PASSWORD</code> env vars) to browse and sync phone photos, videos, audios, and documents.
+              </p>
+            </div>
+            <button
+              onClick={() => setConfigOpen(true)}
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 transition shrink-0"
+            >
+              Connect MEGA Now
+            </button>
+          </div>
+        )}
+
+        {/* Separated Category Tabs + Search */}
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 p-4 rounded-2xl bg-[#111b21] border border-[#222d34]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = category === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setCategory(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-xl flex items-center gap-1.5 transition ${
+                    active
+                      ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
+                      : "text-[#8696a0] hover:text-white hover:bg-[#202c33] border border-transparent"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-black/30">
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full lg:w-72">
             <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#8696a0]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search filename or device..."
+              placeholder="Search file name or folder..."
               className="w-full pl-9 pr-4 py-1.5 text-xs bg-[#202c33] border border-[#2a3942] rounded-xl text-slate-100 placeholder-[#8696a0] focus:outline-none focus:border-emerald-500"
             />
           </div>
         </div>
 
-        {/* Media Grid Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((item) => (
-            <div
-              key={item.id}
-              className="p-4 rounded-2xl bg-[#111b21] border border-[#222d34] hover:border-emerald-500/30 transition flex flex-col justify-between space-y-3"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shrink-0">
-                    {item.type === "video" ? <Video className="w-5 h-5" /> : <Image className="w-5 h-5" />}
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+            MEGA sync error: {error}
+          </div>
+        )}
+
+        {/* Lazy-Loaded Media Grid */}
+        {loadingInitial ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="h-56 rounded-2xl bg-[#111b21] border border-[#222d34] animate-pulse"
+              />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="p-12 rounded-2xl bg-[#111b21] border border-[#222d34] text-center space-y-2">
+            <FolderOpen className="w-10 h-10 text-[#8696a0] mx-auto opacity-70" />
+            <p className="text-sm font-medium text-white">No files found in this category</p>
+            <p className="text-xs text-[#8696a0]">
+              Once the Android app syncs online batches (20 photos / 10 videos &amp; docs every 5 min), files will appear here automatically.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {items.map((item) => {
+                const fileUrl = `/api/mega/file/${encodeURIComponent(item.nodeId)}`;
+                const isPhoto = item.category === "photos" && !item.name.endsWith(".enc");
+
+                return (
+                  <div
+                    key={item.nodeId}
+                    className="rounded-2xl bg-[#111b21] border border-[#222d34] hover:border-emerald-500/40 transition overflow-hidden flex flex-col justify-between"
+                  >
+                    {/* Visual Thumbnail / Type Stage */}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewItem(item)}
+                      className="relative w-full h-44 bg-[#0b141a] flex items-center justify-center overflow-hidden group text-left"
+                    >
+                      {isPhoto ? (
+                        <img
+                          src={fileUrl}
+                          alt={item.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 text-[#8696a0] group-hover:text-white transition">
+                          <div className="w-12 h-12 rounded-2xl bg-[#202c33] border border-[#2a3942] flex items-center justify-center">
+                            {renderCategoryIcon(item.category)}
+                          </div>
+                          <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-[#202c33] text-slate-300">
+                            {item.ext}
+                          </span>
+                        </div>
+                      )}
+
+                      <span className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[10px] font-mono rounded bg-black/70 text-slate-200 backdrop-blur-sm">
+                        {formatBytes(item.size)}
+                      </span>
+                    </button>
+
+                    {/* Metadata Footer */}
+                    <div className="p-3.5 space-y-2.5">
+                      <div>
+                        <h4 className="text-xs font-semibold text-white truncate" title={item.name}>
+                          {item.name}
+                        </h4>
+                        <p className="text-[11px] text-[#8696a0] truncate">
+                          {item.folder} • {formatTimeAgo(item.timestamp)}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#222d34] flex items-center justify-between gap-2">
+                        <button
+                          onClick={() => setPreviewItem(item)}
+                          className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-slate-200 flex items-center gap-1 transition"
+                        >
+                          <Eye className="w-3 h-3 text-emerald-400" />
+                          Preview
+                        </button>
+
+                        <a
+                          href={`${fileUrl}?download=1`}
+                          download={item.name}
+                          className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 flex items-center gap-1 transition"
+                        >
+                          <Download className="w-3 h-3" />
+                          Save
+                        </a>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <h4 className="text-xs font-semibold text-white break-all">{item.name}</h4>
-                    <p className="text-[11px] text-[#8696a0] font-mono">{item.size} • {formatFullDateTime(item.timestamp)}</p>
+                );
+              })}
+            </div>
+
+            {/* Pagination / Infinite Scroll Sentinel */}
+            <div
+              ref={loadMoreSentinelRef}
+              className="py-4 flex flex-col items-center justify-center gap-2"
+            >
+              <p className="text-xs text-[#8696a0]">
+                Showing {items.length} of {total} items
+              </p>
+              {hasMore && (
+                <button
+                  onClick={() => fetchMegaPage({ targetPage: page + 1, append: true })}
+                  disabled={loadingMore}
+                  className="px-5 py-2 text-xs font-semibold rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 border border-emerald-500/40 text-emerald-300 transition"
+                >
+                  {loadingMore ? "Loading next 10..." : "Load More (Next 10)"}
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Inline Media Preview Modal */}
+      {previewItem && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl rounded-2xl bg-[#111b21] border border-[#2a3942] overflow-hidden shadow-2xl">
+            <div className="p-4 bg-[#202c33] border-b border-[#2a3942] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-white truncate">{previewItem.name}</h3>
+                <p className="text-[11px] text-[#8696a0]">
+                  {formatBytes(previewItem.size)} • {formatFullDateTime(previewItem.timestamp)}
+                </p>
+              </div>
+              <button
+                onClick={() => setPreviewItem(null)}
+                className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 bg-[#0b141a] flex items-center justify-center max-h-[70vh] overflow-auto">
+              {previewItem.category === "photos" && !previewItem.name.endsWith(".enc") ? (
+                <img
+                  src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                  alt={previewItem.name}
+                  className="max-h-[62vh] rounded-xl object-contain"
+                />
+              ) : previewItem.category === "videos" ? (
+                <video
+                  src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                  controls
+                  autoPlay
+                  className="w-full max-h-[62vh] rounded-xl"
+                />
+              ) : previewItem.category === "audios" ? (
+                <div className="w-full py-10 px-4 flex flex-col items-center gap-4">
+                  <Music className="w-12 h-12 text-amber-400" />
+                  <audio
+                    src={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                    controls
+                    autoPlay
+                    className="w-full max-w-md"
+                  />
+                </div>
+              ) : (
+                <div className="py-10 text-center space-y-3">
+                  <FileText className="w-12 h-12 text-blue-400 mx-auto" />
+                  <p className="text-xs text-[#8696a0]">
+                    Document preview ready for direct download or browser view.
+                  </p>
+                  <div className="flex items-center justify-center gap-2">
+                    <a
+                      href={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-blue-500/20 border border-blue-500/40 text-blue-300"
+                    >
+                      Open in Browser
+                    </a>
+                    <a
+                      href={`/api/mega/file/${encodeURIComponent(previewItem.nodeId)}?download=1`}
+                      download={previewItem.name}
+                      className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
+                    >
+                      Download File
+                    </a>
                   </div>
                 </div>
-                <span className="px-2 py-0.5 text-[10px] font-mono rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
-                  AES-256
-                </span>
-              </div>
-
-              <div className="pt-2 border-t border-[#222d34] flex items-center justify-between text-xs">
-                <span className="text-[#8696a0] text-[11px] font-mono truncate max-w-[140px]">
-                  📱 {item.deviceId}
-                </span>
-
-                <a
-                  href={item.driveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-2.5 py-1 text-xs rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-slate-200 border border-[#2a3942] flex items-center gap-1 transition"
-                >
-                  <Eye className="w-3 h-3 text-emerald-400" />
-                  View in Drive
-                  <ExternalLink className="w-2.5 h-2.5 opacity-60" />
-                </a>
-              </div>
+              )}
             </div>
-          ))}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* MEGA Account Connection Modal */}
+      {configOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#111b21] border border-[#2a3942] overflow-hidden shadow-2xl">
+            <div className="p-4 bg-[#202c33] border-b border-[#2a3942] flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">Connect MEGA Cloud Storage</h3>
+              <button
+                onClick={() => setConfigOpen(false)}
+                className="p-1.5 rounded-lg bg-[#111b21] text-[#8696a0] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveMegaConfig} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#8696a0] mb-1">MEGA Email</label>
+                <input
+                  type="email"
+                  required
+                  value={megaEmail}
+                  onChange={(e) => setMegaEmail(e.target.value)}
+                  placeholder="your-email@example.com"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-[#202c33] border border-[#2a3942] text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#8696a0] mb-1">MEGA Password</label>
+                <input
+                  type="password"
+                  required
+                  value={megaPassword}
+                  onChange={(e) => setMegaPassword(e.target.value)}
+                  placeholder="Enter MEGA account password"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-[#202c33] border border-[#2a3942] text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#8696a0] mb-1">
+                  Visible Folder Name (or type <code>root</code>)
+                </label>
+                <input
+                  type="text"
+                  value={megaFolder}
+                  onChange={(e) => setMegaFolder(e.target.value)}
+                  placeholder="Stealth_Backup"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-[#202c33] border border-[#2a3942] text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              {configMsg && (
+                <div
+                  className={`p-2.5 rounded-xl text-xs ${
+                    configMsg.type === "success"
+                      ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                      : "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                  }`}
+                >
+                  {configMsg.text}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingConfig}
+                className="w-full py-2.5 text-xs font-semibold rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 transition"
+              >
+                {savingConfig ? "Verifying & Connecting MEGA..." : "Save & Connect MEGA"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   );
 }

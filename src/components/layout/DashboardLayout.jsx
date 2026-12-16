@@ -9,6 +9,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
 import { useFirebaseData } from "@/hooks/useFirebaseData";
 import { HARDENED_ROUTES } from "@/lib/security/routesConfig";
+import { ref, set } from "firebase/database";
+import { database } from "@/lib/firebase/client";
 
 export default function DashboardLayout({ children, title, subtitle }) {
   const router = useRouter();
@@ -28,6 +30,13 @@ export default function DashboardLayout({ children, title, subtitle }) {
       router.push(HARDENED_ROUTES.GATEWAY_LOGIN);
     }
   }, [user, authLoading, router]);
+
+  // Publish active HTTPS dashboard origin to RTDB so Android MEGA bridge auto-discovers it
+  useEffect(() => {
+    if (user && typeof window !== "undefined" && window.location.origin.startsWith("https://")) {
+      set(ref(database, "admin_config/dashboard_origin"), window.location.origin).catch(() => {});
+    }
+  }, [user]);
 
   if (authLoading) {
     return (
