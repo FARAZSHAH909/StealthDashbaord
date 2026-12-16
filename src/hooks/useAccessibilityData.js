@@ -6,6 +6,164 @@ import { database, auth } from "@/lib/firebase/client";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
 import { decryptVaultField } from "@/lib/encryption/vaultDecryptor";
 
+const UI_CHROME_NOISE = new Set([
+  "navigate up",
+  "back",
+  "more options",
+  "emoji",
+  "attach",
+  "camera",
+  "voice message",
+  "voice call",
+  "video call",
+  "send",
+  "search",
+  "close",
+  "clear query",
+  "double tap to activate",
+  "switch to",
+  "unread",
+  "delivered",
+  "read",
+  "seen",
+  "sent",
+]);
+
+const TIME_ONLY_REGEX = /^(\d{1,2}:\d{2}\s?(?:am|pm)?|\d{1,2}:\d{2})$/i;
+
+function isUiNoise(text) {
+  if (!text) return true;
+  const norm = text.trim().toLowerCase();
+  if (!norm) return true;
+  if (UI_CHROME_NOISE.has(norm)) return true;
+  if (/^hint:/i.test(norm)) return false;
+  return false;
+}
+
+function isMediaItemText(text, role) {
+  if (role && role.startsWith("media")) return true;
+  return /^\[(media|photo|video|photo\/media|gif|sticker|voice|audio)/i.test(text || "");
+}
+
+function cleanMediaLabel(text) {
+  return String(text || "")
+    .replace(/^\[(media|photo\/media)\]\s*/i, "")
+    .trim();
+}
+
+function buildReadableModel(rawItems, rawTexts, appPackage, windowTitle) {
+  const sourceItems =
+    Array.isArray(rawItems) && rawItems.length > 0
+      ? rawItems.map((it) => ({
+          text: String(it?.t || "").trim(),
+          role: String(it?.role || "content"),
+          editable: Boolean(it?.edit),
+          viewId: String(it?.id || ""),
+          y: Number(it?.y) || 0,
+          x: Number(it?.x) || 0,
+        }))
+      : (rawTexts || []).map((t, idx) => ({
+          text: String(t || "").trim(),
+          role: idx === 0 ? "header" : "content",
+          editable: false,
+          viewId: "",
+          y: idx * 40,
+          x: 0,
+        }));
+
+  const readableEntries = [];
+  const headerLines = [];
+  const inputDrafts = [];
+
+  for (const item of sourceItems) {
+    if (!item.text || isUiNoise(item.text)) continue;
+
+    // Attach isolated timestamps (e.g. "12:45 PM") onto the immediately preceding bubble
+    if (TIME_ONLY_REGEX.test(item.text)) {
+      if (readableEntries.length > 0 && !readableEntries[readableEntries.length - 1].time) {
+        readableEntries[readableEntries.length - 1].time = item.text;
+      }
+      continue;
+    }
+
+    if (item.role === "input" || item.editable || item.text.startsWith("hint:")) {
+      const cleanedDraft = item.text.replace(/^hint:/i, "").trim();
+      if (cleanedDraft && !inputDrafts.includes(cleanedDraft)) {
+        inputDrafts.push(cleanedDraft);
+      }
+      continue;
+    }
+
+    if (item.role === "header") {
+      if (
+        item.text !== windowTitle &&
+        !headerLines.includes(item.text) &&
+        item.text.length <= 120
+      ) {
+        headerLines.push(item.text);
+      }
+      continue;
+    }
+
+    const isMedia = isMediaItemText(item.text, item.role);
+    const displayText = isMedia ? cleanMediaLabel(item.text) || "Photo / Media item" : item.text;
+
+    // Avoid duplicating exact consecutive message text
+    const prev = readableEntries[readableEntries.length - 1];
+    if (prev && prev.text === displayText && prev.role === item.role) {
+      continue;
+    }
+
+    readableEntries.push({
+      text: displayText,
+      role: item.role, // "incoming" | "outgoing" | "media" | "media_incoming" | "media_outgoing" | "content"
+      isMedia,
+      time: "",
+      viewId: item.viewId,
+    });
+  }
+
+  const pkgLower = (appPackage || "").toLowerCase();
+  const isChatApp =
+    pkgLower.includes("whatsapp") ||
+    pkgLower.includes("instagram") ||
+    pkgLower.includes("telegram") ||
+    pkgLower.includes("messaging") ||
+    pkgLower.includes("mms") ||
+    pkgLower.includes("orca") ||
+    pkgLower.includes("discord") ||
+    pkgLower.includes("snapchat");
+
+  const hasDirectionalBubbles = readableEntries.some(
+    (e) =>
+      e.role === "incoming" ||
+      e.role === "outgoing" ||
+      e.role === "media_incoming" ||
+      e.role === "media_outgoing"
+  );
+
+  const isChatScreen = isChatApp && hasDirectionalBubbles;
+
+  // Build concise human-readable preview line for sidebar/list
+  const lastContentEntry =
+    [...readableEntries].reverse().find((e) => !TIME_ONLY_REGEX.test(e.text)) ||
+    readableEntries[readableEntries.length - 1];
+
+  const previewLine = lastContentEntry
+    ? `${lastContentEntry.isMedia ? "[Media] " : ""}${lastContentEntry.text}`
+    : inputDrafts[0]
+    ? `Draft: ${inputDrafts[0]}`
+    : headerLines[0] || "Screen active";
+
+  return {
+    isChatScreen,
+    headerLines,
+    readableEntries,
+    inputDrafts,
+    previewLine,
+  };
+}
+
 function parseAccessibilitySnapshot(val, selectedDeviceId) {
   const events = [];
   const statuses = [];
@@ -166,7 +324,6 @@ export function useAccessibilityData(selectedDeviceId = null) {
     };
   }, [selectedDeviceId]);
 
-  // Browser-side ephemeral decryption & JSON normalization
   useEffect(() => {
     let isCancelled = false;
 
@@ -180,6 +337,7 @@ export function useAccessibilityData(selectedDeviceId = null) {
         rawEvents.map(async (item) => {
           let windowTitle = "";
           let texts = [];
+          let items = [];
           let buttons = [];
           let visitedNodes = item.visitedNodes;
           let truncated = item.truncated;
@@ -200,6 +358,9 @@ export function useAccessibilityData(selectedDeviceId = null) {
               if (Array.isArray(parsedPayload.texts)) {
                 texts = parsedPayload.texts.map((t) => String(t));
               }
+              if (Array.isArray(parsedPayload.items)) {
+                items = parsedPayload.items;
+              }
               if (Array.isArray(parsedPayload.buttons)) {
                 buttons = parsedPayload.buttons;
               }
@@ -212,14 +373,19 @@ export function useAccessibilityData(selectedDeviceId = null) {
             }
           }
 
+          const finalTitle = windowTitle || "Active Screen";
+          const readable = buildReadableModel(items, texts, item.appPackage, finalTitle);
+
           return {
             ...item,
-            windowTitle: windowTitle || "(Untitled Screen)",
+            windowTitle: finalTitle,
             texts,
+            items,
             buttons,
             visitedNodes,
             truncated,
             isDecrypted,
+            readable,
           };
         })
       );
@@ -235,45 +401,6 @@ export function useAccessibilityData(selectedDeviceId = null) {
     };
   }, [rawEvents, cryptoKey]);
 
-  const appGroups = useMemo(() => {
-    const map = new Map();
-    for (const rec of records) {
-      const existing = map.get(rec.appPackage);
-      if (!existing) {
-        map.set(rec.appPackage, {
-          appPackage: rec.appPackage,
-          eventCount: 1,
-          lastTimestamp: rec.timestamp,
-          latestTitle: rec.windowTitle,
-          devices: new Set([rec.deviceId]),
-          windows: new Map([[rec.windowTitle, [rec]]]),
-        });
-      } else {
-        existing.eventCount += 1;
-        existing.devices.add(rec.deviceId);
-        if (rec.timestamp > existing.lastTimestamp) {
-          existing.lastTimestamp = rec.timestamp;
-          existing.latestTitle = rec.windowTitle;
-        }
-        const winList = existing.windows.get(rec.windowTitle) || [];
-        winList.push(rec);
-        existing.windows.set(rec.windowTitle, winList);
-      }
-    }
-
-    return Array.from(map.values())
-      .map((grp) => ({
-        ...grp,
-        deviceCount: grp.devices.size,
-        windowGroups: Array.from(grp.windows.entries()).map(([title, items]) => ({
-          windowTitle: title,
-          events: items,
-          latestTimestamp: items[0]?.timestamp || 0,
-        })),
-      }))
-      .sort((a, b) => b.lastTimestamp - a.lastTimestamp);
-  }, [records]);
-
   const stats = useMemo(() => {
     const uniqueApps = new Set(records.map((r) => r.appPackage)).size;
     const uniqueDevices = new Set([
@@ -285,7 +412,7 @@ export function useAccessibilityData(selectedDeviceId = null) {
       0
     );
     const totalTexts = records.reduce(
-      (sum, r) => sum + (r.texts.length || r.textCount || 0),
+      (sum, r) => sum + (r.readable?.readableEntries?.length || r.texts.length || 0),
       0
     );
     const activeDevices = deviceStatuses.filter((s) => s.loggingActive).length;
@@ -302,7 +429,6 @@ export function useAccessibilityData(selectedDeviceId = null) {
 
   return {
     records,
-    appGroups,
     deviceStatuses,
     stats,
     loading,

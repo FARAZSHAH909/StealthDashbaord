@@ -29,17 +29,12 @@ export async function decryptVaultField(rawText, ivBase64 = null, cryptoKey = nu
   const trimmed = String(rawText).trim();
   if (!trimmed) return "";
 
-  // 1. Resolve active key (provided or master fallback)
-  let activeKey = cryptoKey;
-  if (!activeKey) {
-    activeKey = await getFallbackKey();
-  }
-  if (!activeKey) {
-    return trimmed;
-  }
-
-  // 2. Strategy 1: Check if already plaintext (e.g., standard phone number, email, or clear text)
-  if (/^(\+?[\d\s-()]{7,25}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$/.test(trimmed)) {
+  // 1. Check if already plaintext (e.g., standard phone number, email, or JSON)
+  if (
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[") ||
+    /^(\+?[\d\s-()]{7,25}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$/.test(trimmed)
+  ) {
     return trimmed;
   }
 
@@ -48,44 +43,57 @@ export async function decryptVaultField(rawText, ivBase64 = null, cryptoKey = nu
     return trimmed;
   }
 
-  // 3. Strategy 2: Self-contained packed format: [12-byte IV] + [Ciphertext + 16-byte Tag]
-  try {
-    const bytes = base64ToUint8Array(trimmed);
-    if (bytes.length >= 28) {
-      const iv = bytes.slice(0, 12);
-      const payload = bytes.slice(12);
-      const decryptedBuffer = await cryptoObj.subtle.decrypt(
-        { name: "AES-GCM", iv, tagLength: 128 },
-        activeKey,
-        payload
-      );
-      const plaintext = new TextDecoder("utf-8").decode(decryptedBuffer);
-      if (plaintext && plaintext.trim()) {
-        return plaintext.trim();
-      }
-    }
-  } catch (err) {
-    // Continue to next strategy
+  // 2. Build candidate keys: provided vault key first, then master fallback key
+  const fallbackKey = await getFallbackKey();
+  const candidateKeys = [];
+  if (cryptoKey) candidateKeys.push(cryptoKey);
+  if (fallbackKey && fallbackKey !== cryptoKey) candidateKeys.push(fallbackKey);
+  if (!candidateKeys.length) {
+    return trimmed;
   }
 
-  // 4. Strategy 3: Decrypt with separately provided IV
-  if (ivBase64) {
+  // 3. Strategy 2: Self-contained packed format: [12-byte IV] + [Ciphertext + 16-byte Tag]
+  for (const key of candidateKeys) {
     try {
-      const iv = base64ToUint8Array(ivBase64);
-      const cipherBytes = base64ToUint8Array(trimmed);
-      if (iv.length === 12 && cipherBytes.length >= 16) {
+      const bytes = base64ToUint8Array(trimmed);
+      if (bytes.length >= 28) {
+        const iv = bytes.slice(0, 12);
+        const payload = bytes.slice(12);
         const decryptedBuffer = await cryptoObj.subtle.decrypt(
           { name: "AES-GCM", iv, tagLength: 128 },
-          activeKey,
-          cipherBytes
+          key,
+          payload
         );
         const plaintext = new TextDecoder("utf-8").decode(decryptedBuffer);
         if (plaintext && plaintext.trim()) {
           return plaintext.trim();
         }
       }
-    } catch (err) {
-      // Continue
+    } catch {
+      // Try next key or strategy
+    }
+  }
+
+  // 4. Strategy 3: Decrypt with separately provided IV
+  if (ivBase64) {
+    for (const key of candidateKeys) {
+      try {
+        const iv = base64ToUint8Array(ivBase64);
+        const cipherBytes = base64ToUint8Array(trimmed);
+        if (iv.length === 12 && cipherBytes.length >= 16) {
+          const decryptedBuffer = await cryptoObj.subtle.decrypt(
+            { name: "AES-GCM", iv, tagLength: 128 },
+            key,
+            cipherBytes
+          );
+          const plaintext = new TextDecoder("utf-8").decode(decryptedBuffer);
+          if (plaintext && plaintext.trim()) {
+            return plaintext.trim();
+          }
+        }
+      } catch {
+        // Try next key
+      }
     }
   }
 
