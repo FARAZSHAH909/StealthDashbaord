@@ -78,7 +78,55 @@ export default function DevicesPage() {
             </h3>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Device Cards */}
+          <div className="md:hidden divide-y divide-[#222d34]/70">
+            {deviceList.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[#8696a0]">
+                No devices registered in Firebase RTDB yet.
+              </div>
+            ) : (
+              deviceList.map((dev) => (
+                <div key={`mob-${dev.id}`} className="p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Smartphone className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                      <span className="font-mono text-xs font-semibold text-white truncate">
+                        {dev.id}
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold flex-shrink-0 ${
+                        dev.isRevoked
+                          ? "bg-rose-500/15 text-rose-400"
+                          : "bg-emerald-500/15 text-emerald-400"
+                      }`}
+                    >
+                      {dev.isRevoked ? "Revoked" : "Authorized"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#8696a0]">
+                    <span>
+                      {dev.appCount} apps ·{" "}
+                      <strong className="text-emerald-400">{dev.messageCount} msgs</strong>
+                    </span>
+                    <span>{formatFullDateTime(dev.lastSync)}</span>
+                  </div>
+                  <button
+                    onClick={() => toggleRevocation(dev.id)}
+                    className={`w-full py-2 rounded-xl text-xs font-semibold transition ${
+                      dev.isRevoked
+                        ? "bg-emerald-600/20 text-emerald-400"
+                        : "bg-rose-500/20 text-rose-400"
+                    }`}
+                  >
+                    {dev.isRevoked ? "Restore Access" : "Revoke Access"}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#111b21] text-[#8696a0] font-semibold border-b border-[#222d34]">
                 <tr>

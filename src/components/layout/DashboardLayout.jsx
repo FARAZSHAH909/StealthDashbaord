@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Sidebar from "./Sidebar";
 import Header from "./Header";
+import MobileBottomNav from "./MobileBottomNav";
 import KeyUnlockModal from "../messages/KeyUnlockModal";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
@@ -58,7 +59,7 @@ export default function DashboardLayout({ children, title, subtitle }) {
     pathname?.includes("/encrypted-stream-terminal");
 
   return (
-    <div className="h-screen bg-[#0c1317] flex flex-col text-slate-100 antialiased overflow-hidden">
+    <div className="h-dvh bg-[#0c1317] flex flex-col text-slate-100 antialiased overflow-hidden">
       {/* Sidebar Navigation */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -67,7 +68,7 @@ export default function DashboardLayout({ children, title, subtitle }) {
       />
 
       {/* Main Shell */}
-      <div className="lg:pl-64 flex flex-col h-screen overflow-hidden">
+      <div className="lg:pl-64 flex flex-col flex-1 min-h-0 overflow-hidden">
         <Header
           title={title}
           subtitle={subtitle}
@@ -81,11 +82,14 @@ export default function DashboardLayout({ children, title, subtitle }) {
         {/* Content Pane */}
         <main
           className={`flex-1 min-h-0 flex flex-col relative ${
-            isMessagesPage ? "overflow-hidden" : "overflow-y-auto"
+            isMessagesPage ? "overflow-hidden" : "overflow-y-auto pb-4"
           }`}
         >
           {children}
         </main>
+
+        {/* Instagram-style Mobile Bottom Navigation Bar */}
+        <MobileBottomNav onOpenMenu={() => setSidebarOpen(true)} />
       </div>
 
       {/* In-Memory Key Decryption Modal */}

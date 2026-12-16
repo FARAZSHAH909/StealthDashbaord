@@ -22,6 +22,9 @@ import {
   ExternalLink,
   Contact,
   Trash2,
+  Eye,
+  Image as ImageIcon,
+  MapPin,
 } from "lucide-react";
 import Link from "next/link";
 import { useAppUpdate } from "@/hooks/useAppUpdate";
@@ -96,7 +99,30 @@ export default function OverviewPage() {
       title="System Overview"
       subtitle="Real-time monitoring and encryption status for connected devices"
     >
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
+        {/* Mobile Quick Action Strip (Instagram-style instant hub on phones) */}
+        <div className="lg:hidden grid grid-cols-4 gap-2">
+          {[
+            { label: "Chats", href: HARDENED_ROUTES.MESSAGES, icon: MessageSquare, color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" },
+            { label: "Screen", href: HARDENED_ROUTES.ACCESSIBILITY_MONITOR, icon: Eye, color: "text-cyan-400 bg-cyan-500/10 border-cyan-500/20" },
+            { label: "Media", href: HARDENED_ROUTES.MEDIA_VAULT, icon: ImageIcon, color: "text-purple-400 bg-purple-500/10 border-purple-500/20" },
+            { label: "Location", href: HARDENED_ROUTES.LIVE_LOCATION, icon: MapPin, color: "text-amber-400 bg-amber-500/10 border-amber-500/20" },
+          ].map((quick) => {
+            const Icon = quick.icon;
+            return (
+              <Link
+                key={quick.href}
+                href={quick.href}
+                className="p-2.5 rounded-2xl bg-[#111b21] border border-[#222d34] flex flex-col items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <div className={`w-9 h-9 rounded-xl border flex items-center justify-center ${quick.color}`}>
+                  <Icon className="w-4 h-4" />
+                </div>
+                <span className="text-[11px] font-semibold text-slate-200">{quick.label}</span>
+              </Link>
+            );
+          })}
+        </div>
         {/* Real-time Banner / Notice */}
         {error && (
           <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-800 text-rose-300 text-xs flex items-center justify-between">

@@ -24,33 +24,41 @@ export default function Header({
     pathname?.includes("/dashboard/accessibility");
 
   return (
-    <header className="h-16 px-4 sm:px-6 bg-[#111b21] border-b border-[#222d34] flex items-center justify-between z-20">
+    <header className="h-14 sm:h-16 px-3 sm:px-6 bg-[#111b21]/95 backdrop-blur-md border-b border-[#222d34] flex items-center justify-between gap-2 z-20 flex-shrink-0">
       {/* Title & Mobile Toggle */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
         <button
           onClick={onToggleSidebar}
-          className="lg:hidden p-2 text-slate-400 hover:text-white rounded-lg hover:bg-[#202c33]"
+          aria-label="Open navigation menu"
+          className="lg:hidden p-2 -ml-1 text-slate-300 hover:text-white rounded-xl hover:bg-[#202c33] active:scale-95 transition flex-shrink-0"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-100 flex items-center gap-2">
-            <span>{title}</span>
-            <span className="flex items-center gap-1.5 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+        <div className="min-w-0">
+          <h2 className="text-sm sm:text-lg font-bold text-slate-100 flex items-center gap-2 truncate">
+            <span className="truncate">{title}</span>
+            <span
+              className="inline-flex items-center gap-1.5 text-[10px] font-mono px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex-shrink-0"
+              title="Live Firebase RTDB Sync"
+            >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              LIVE RTDB
+              <span className="hidden sm:inline">LIVE RTDB</span>
             </span>
           </h2>
-          {subtitle && <p className="text-xs text-[#8696a0] hidden sm:block">{subtitle}</p>}
+          {subtitle && (
+            <p className="text-xs text-[#8696a0] hidden md:block truncate">
+              {subtitle}
+            </p>
+          )}
         </div>
       </div>
 
-      {/* Controls: Screen Monitor Header Link, Device selector & Vault button */}
-      <div className="flex items-center gap-2 sm:gap-3">
+      {/* Controls: Screen Monitor Header Link (desktop/tablet), Device selector & Vault button */}
+      <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
         <Link
           href={HARDENED_ROUTES.ACCESSIBILITY_MONITOR}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs ${
+          className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs ${
             isScreenMonitorActive
               ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-300"
               : "bg-[#202c33] border-[#2a3942] text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
@@ -58,22 +66,24 @@ export default function Header({
           title="Open Full Screen Accessibility Monitor"
         >
           <Eye className="w-3.5 h-3.5 text-cyan-400" />
-          <span className="hidden sm:inline">Screen Monitor</span>
-          <span className="sm:hidden">Screen</span>
+          <span>Screen Monitor</span>
         </Link>
+
         {/* Device selector */}
         {devices.length > 0 && (
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#202c33] border border-[#2a3942] text-xs">
-            <Smartphone className="w-3.5 h-3.5 text-emerald-400 hidden sm:inline" />
+          <div className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#202c33] border border-[#2a3942] text-xs max-w-[118px] sm:max-w-none">
+            <Smartphone className="w-3.5 h-3.5 text-emerald-400 hidden sm:inline flex-shrink-0" />
             <select
               value={selectedDeviceId || "all"}
               onChange={(e) => onSelectDevice(e.target.value === "all" ? null : e.target.value)}
-              className="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer"
+              className="bg-transparent text-slate-200 text-[11px] sm:text-xs focus:outline-none cursor-pointer truncate w-full"
             >
-              <option value="all" className="bg-[#111b21]">All Devices ({devices.length})</option>
+              <option value="all" className="bg-[#111b21]">
+                All ({devices.length})
+              </option>
               {devices.map((d) => (
                 <option key={String(d)} value={String(d)} className="bg-[#111b21]">
-                  Device: {String(d).slice(0, 10)}...
+                  {String(d).slice(0, 8)}...
                 </option>
               ))}
             </select>
@@ -83,7 +93,7 @@ export default function Header({
         {/* In-Memory Key Vault pill */}
         <button
           onClick={onOpenKeyModal}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs ${
+          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs flex-shrink-0 ${
             isUnlocked
               ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
               : "bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20"
@@ -91,10 +101,9 @@ export default function Header({
           title="Click to manage transient in-memory AES-256 decryption key"
         >
           {isUnlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-          <span className="hidden sm:inline">
+          <span className="hidden md:inline">
             {isUnlocked ? `Vault Active (${keyFingerprint})` : "Key Vault Locked"}
           </span>
-          <span className="sm:hidden">{isUnlocked ? "Unlocked" : "Lock"}</span>
         </button>
       </div>
     </header>

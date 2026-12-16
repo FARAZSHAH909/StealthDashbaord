@@ -199,12 +199,12 @@ export default function MegaMediaVaultPage() {
 
   return (
     <DashboardLayout
-      title="MEGA Cloud Media Vault"
+      title="Media Vault"
       subtitle="Zero-knowledge MEGA storage sync • Lazy-loaded paginated photos, videos, audios & documents"
     >
-      <div className="p-4 sm:p-6 space-y-5">
+      <div className="p-3 sm:p-6 space-y-3.5 sm:space-y-5">
         {/* Top MEGA Status Banner */}
-        <div className="p-4 rounded-2xl bg-[#111b21] border border-[#222d34] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-[#111b21] border border-[#222d34] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3.5">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0 font-bold text-sm">
               M
@@ -232,32 +232,32 @@ export default function MegaMediaVaultPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
             <button
               onClick={() => fetchMegaPage({ targetPage: 1, append: false, refresh: true })}
-              className="px-3 py-2 text-xs font-medium rounded-xl bg-[#202c33] hover:bg-[#2a3942] border border-[#2a3942] text-slate-200 flex items-center gap-1.5 transition"
+              className="px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-medium rounded-xl bg-[#202c33] hover:bg-[#2a3942] border border-[#2a3942] text-slate-200 flex items-center justify-center gap-1.5 transition"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingInitial ? "animate-spin" : ""}`} />
-              Sync Refresh
+              <span>Sync</span>
             </button>
 
             <button
               onClick={() => setConfigOpen(true)}
-              className="px-3 py-2 text-xs font-medium rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 flex items-center gap-1.5 transition"
+              className="px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-medium rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 flex items-center justify-center gap-1.5 transition"
             >
               <Settings className="w-3.5 h-3.5" />
-              MEGA Account
+              <span>Account</span>
             </button>
 
             <a
               href="https://mega.nz/fm"
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 flex items-center gap-1.5 transition"
+              className="px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-semibold rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 flex items-center justify-center gap-1.5 transition"
             >
               <HardDrive className="w-3.5 h-3.5" />
-              Open mega.nz
-              <ExternalLink className="w-3 h-3" />
+              <span>mega.nz</span>
+              <ExternalLink className="w-3 h-3 hidden sm:inline" />
             </a>
           </div>
         </div>
@@ -281,8 +281,8 @@ export default function MegaMediaVaultPage() {
         )}
 
         {/* Separated Category Tabs + Search */}
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 p-4 rounded-2xl bg-[#111b21] border border-[#222d34]">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 p-3 sm:p-4 rounded-2xl bg-[#111b21] border border-[#222d34]">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = category === tab.id;
@@ -290,7 +290,7 @@ export default function MegaMediaVaultPage() {
                 <button
                   key={tab.id}
                   onClick={() => setCategory(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-xl flex items-center gap-1.5 transition ${
+                  className={`px-3 py-1.5 text-xs font-medium rounded-xl flex items-center gap-1.5 whitespace-nowrap transition flex-shrink-0 ${
                     active
                       ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
                       : "text-[#8696a0] hover:text-white hover:bg-[#202c33] border border-transparent"
@@ -324,18 +324,18 @@ export default function MegaMediaVaultPage() {
           </div>
         )}
 
-        {/* Lazy-Loaded Media Grid */}
+        {/* Instagram-Style Lazy-Loaded Media Grid */}
         {loadingInitial ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
             {Array.from({ length: 8 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-56 rounded-2xl bg-[#111b21] border border-[#222d34] animate-pulse"
+                className="aspect-square sm:aspect-auto sm:h-56 rounded-2xl bg-[#111b21] border border-[#222d34] animate-pulse"
               />
             ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="p-12 rounded-2xl bg-[#111b21] border border-[#222d34] text-center space-y-2">
+          <div className="p-10 sm:p-12 rounded-2xl bg-[#111b21] border border-[#222d34] text-center space-y-2">
             <FolderOpen className="w-10 h-10 text-[#8696a0] mx-auto opacity-70" />
             <p className="text-sm font-medium text-white">No files found in this category</p>
             <p className="text-xs text-[#8696a0]">
@@ -344,7 +344,7 @@ export default function MegaMediaVaultPage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
               {items.map((item) => {
                 const authSuffix = idToken ? `?auth=${encodeURIComponent(idToken)}` : "";
                 const fileUrl = `/api/mega/file/${encodeURIComponent(item.nodeId)}${authSuffix}`;
@@ -360,7 +360,7 @@ export default function MegaMediaVaultPage() {
                     <button
                       type="button"
                       onClick={() => setPreviewItem(item)}
-                      className="relative w-full h-44 bg-[#0b141a] flex items-center justify-center overflow-hidden group text-left"
+                      className="relative w-full aspect-square sm:aspect-auto sm:h-44 bg-[#0b141a] flex items-center justify-center overflow-hidden group text-left"
                     >
                       {isPhoto ? (
                         <img
@@ -371,7 +371,7 @@ export default function MegaMediaVaultPage() {
                         />
                       ) : (
                         <div className="flex flex-col items-center gap-2 text-[#8696a0] group-hover:text-white transition">
-                          <div className="w-12 h-12 rounded-2xl bg-[#202c33] border border-[#2a3942] flex items-center justify-center">
+                          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-[#202c33] border border-[#2a3942] flex items-center justify-center">
                             {renderCategoryIcon(item.category)}
                           </div>
                           <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-[#202c33] text-slate-300">
@@ -380,38 +380,38 @@ export default function MegaMediaVaultPage() {
                         </div>
                       )}
 
-                      <span className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[10px] font-mono rounded bg-black/70 text-slate-200 backdrop-blur-sm">
+                      <span className="absolute top-2 right-2 px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-mono rounded bg-black/70 text-slate-200 backdrop-blur-sm">
                         {formatBytes(item.size)}
                       </span>
                     </button>
 
                     {/* Metadata Footer */}
-                    <div className="p-3.5 space-y-2.5">
+                    <div className="p-2.5 sm:p-3.5 space-y-2">
                       <div>
-                        <h4 className="text-xs font-semibold text-white truncate" title={item.name}>
+                        <h4 className="text-[11px] sm:text-xs font-semibold text-white truncate" title={item.name}>
                           {item.name}
                         </h4>
-                        <p className="text-[11px] text-[#8696a0] truncate">
-                          {item.folder} • {formatTimeAgo(item.timestamp)}
+                        <p className="text-[10px] sm:text-[11px] text-[#8696a0] truncate">
+                          {formatTimeAgo(item.timestamp)}
                         </p>
                       </div>
 
-                      <div className="pt-2 border-t border-[#222d34] flex items-center justify-between gap-2">
+                      <div className="pt-1.5 sm:pt-2 border-t border-[#222d34] flex items-center justify-between gap-1.5">
                         <button
                           onClick={() => setPreviewItem(item)}
-                          className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-slate-200 flex items-center gap-1 transition"
+                          className="flex-1 justify-center px-2 py-1.5 text-[10px] sm:text-[11px] font-medium rounded-lg bg-[#202c33] hover:bg-[#2a3942] text-slate-200 flex items-center gap-1 transition"
                         >
                           <Eye className="w-3 h-3 text-emerald-400" />
-                          Preview
+                          <span>View</span>
                         </button>
 
                         <a
                           href={downloadUrl}
                           download={item.name}
-                          className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 flex items-center gap-1 transition"
+                          className="flex-1 justify-center px-2 py-1.5 text-[10px] sm:text-[11px] font-medium rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 flex items-center gap-1 transition"
                         >
                           <Download className="w-3 h-3" />
-                          Save
+                          <span>Save</span>
                         </a>
                       </div>
                     </div>

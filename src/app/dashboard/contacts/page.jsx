@@ -198,9 +198,64 @@ export default function ContactsVaultPage() {
           </div>
         </div>
 
-        {/* Contacts Table */}
+        {/* Contacts: Mobile Card List + Desktop Table */}
         <div className="overflow-hidden rounded-2xl bg-[#111b21] border border-[#222d34] shadow-sm">
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#222d34]/70">
+            {loading ? (
+              <div className="py-10 text-center text-xs text-[#8696a0]">
+                Loading encrypted contacts vault...
+              </div>
+            ) : pagedRecords.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#8696a0]">
+                No contacts found matching criteria.
+              </div>
+            ) : (
+              pagedRecords.map((c) => {
+                const initial = c.decryptedName ? c.decryptedName.charAt(0).toUpperCase() : "?";
+                return (
+                  <div
+                    key={`mob-${c.deviceId}-${c.id}`}
+                    className={`p-3.5 flex items-center justify-between gap-3 ${
+                      c.isDeleted ? "bg-rose-950/10" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center shrink-0 border border-emerald-500/30 text-xs">
+                        {initial}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate">
+                          {c.decryptedName}
+                        </div>
+                        <div className="text-xs font-mono text-slate-300 truncate mt-0.5">
+                          {c.decryptedPhoneNumber}
+                        </div>
+                        <div className="text-[10px] text-[#8696a0] mt-0.5">
+                          {c.isDeleted ? (
+                            <span className="text-rose-400 font-semibold">Deleted</span>
+                          ) : (
+                            <span className="text-emerald-400">Active</span>
+                          )}
+                          {" · "}
+                          {formatFullDateTime(c.timestamp)}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => copyToClipboard(c.decryptedPhoneNumber, `mphone-${c.id}`)}
+                      className="p-2 rounded-xl bg-[#202c33] text-[#8696a0] hover:text-emerald-400 flex-shrink-0"
+                      title="Copy number"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#202c33] text-[#8696a0] font-semibold border-b border-[#222d34]">
                 <tr>

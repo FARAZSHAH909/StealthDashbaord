@@ -8,6 +8,14 @@ export const metadata = {
   description: "Secure, Web Crypto AES-256-GCM compliant monitoring dashboard with real-time Firebase synchronization.",
 };
 
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+  viewportFit: "cover",
+  themeColor: "#0c1317",
+};
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className="dark">

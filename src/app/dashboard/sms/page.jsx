@@ -205,9 +205,70 @@ export default function SmsVaultPage() {
           </div>
         </div>
 
-        {/* Records Table */}
+        {/* Records: Mobile Card List + Desktop Table */}
         <div className="overflow-hidden rounded-2xl bg-[#111b21] border border-[#222d34] shadow-sm">
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#222d34]/70">
+            {loading ? (
+              <div className="py-10 text-center text-xs text-[#8696a0]">
+                Loading encrypted SMS vault records...
+              </div>
+            ) : pagedRecords.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#8696a0]">
+                No SMS records match your filter criteria.
+              </div>
+            ) : (
+              pagedRecords.map((m) => {
+                const isInbox = m.type === 1;
+                return (
+                  <div
+                    key={`mob-${m.deviceId}-${m.id}`}
+                    className={`p-3.5 space-y-2 ${m.isDeleted ? "bg-rose-950/10" : ""}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs font-bold text-white truncate">
+                          {m.decryptedAddress}
+                        </span>
+                        <button
+                          onClick={() => copyToClipboard(m.decryptedAddress, `maddr-${m.id}`)}
+                          className="p-1 text-[#8696a0] hover:text-emerald-400"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full font-semibold flex-shrink-0 ${
+                          isInbox
+                            ? "bg-emerald-950/50 text-emerald-300 border border-emerald-800/40"
+                            : "bg-cyan-950/50 text-cyan-300 border border-cyan-800/40"
+                        }`}
+                      >
+                        {isInbox ? "Inbox" : "Sent"}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-[#202c33]/70 border border-[#2a3942]/50 text-xs text-slate-200 leading-relaxed break-words">
+                      {m.decryptedBody}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-[#8696a0]">
+                      <span>
+                        {m.isDeleted ? (
+                          <span className="text-rose-400 font-semibold">Deleted on Device</span>
+                        ) : (
+                          <span className="text-emerald-400">Active</span>
+                        )}
+                      </span>
+                      <span>{formatFullDateTime(m.timestamp)}</span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#202c33] text-[#8696a0] font-semibold border-b border-[#222d34]">
                 <tr>

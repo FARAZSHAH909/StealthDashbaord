@@ -58,9 +58,38 @@ export default function SyncLogsPage() {
           </div>
         </div>
 
-        {/* Logs Table */}
+        {/* Logs: Mobile Cards + Desktop Table */}
         <div className="overflow-hidden rounded-2xl bg-[#111b21] border border-[#222d34] shadow-sm">
-          <div className="overflow-x-auto">
+          {/* Mobile Cards */}
+          <div className="md:hidden divide-y divide-[#222d34]/70">
+            {pagedRecords.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[#8696a0]">
+                No synchronization records found.
+              </div>
+            ) : (
+              pagedRecords.map((m) => {
+                const appMeta = getAppMeta(m.appPackage);
+                return (
+                  <div key={`mob-${m.id}`} className="p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white">{appMeta.name}</span>
+                      <span className="text-[10px] font-mono text-emerald-400">
+                        {m.isDecrypted ? "Decrypted" : "Encrypted"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-[#8696a0] truncate">
+                      {m.deviceId} · {m.id}
+                    </div>
+                    <div className="text-[10px] text-[#8696a0]">
+                      {formatFullDateTime(m.timestamp)}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#202c33] text-[#8696a0] font-semibold border-b border-[#222d34]">
                 <tr>

@@ -29,6 +29,7 @@ import {
   Filter,
   SlidersHorizontal,
   Sparkles,
+  ArrowLeft,
 } from "lucide-react";
 
 const INITIAL_THREAD_LIMIT = 35;
@@ -44,6 +45,7 @@ export default function AccessibilityMonitorPage() {
   const [categoryTab, setCategoryTab] = useState("all"); // "all" | "chat" | "social_video" | "other"
   const [inspectorTab, setInspectorTab] = useState("readable"); // "readable" | "noise" | "controls" | "raw"
   const [selectedThreadKey, setSelectedThreadKey] = useState(null);
+  const [mobileShowThread, setMobileShowThread] = useState(false);
   const [threadLimit, setThreadLimit] = useState(INITIAL_THREAD_LIMIT);
   const [itemLimit, setItemLimit] = useState(INITIAL_ITEM_LIMIT);
   const [copiedId, setCopiedId] = useState(null);
@@ -150,12 +152,12 @@ export default function AccessibilityMonitorPage() {
 
   return (
     <DashboardLayout
-      title="Screen Accessibility Monitor"
+      title="Screen Monitor"
       subtitle="Filtered, thread-merged live feed — messages, replies, phone numbers, videos & likes separated from UI noise"
     >
-      <div className="p-4 sm:p-6 space-y-5">
+      <div className="p-3 sm:p-6 space-y-3.5 sm:space-y-5">
         {/* Top Metrics Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
           <div className="p-4 rounded-2xl bg-[#111b21] border border-[#222d34] flex items-center gap-3">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center border ${
@@ -313,7 +315,7 @@ export default function AccessibilityMonitorPage() {
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 bg-[#202c33] border border-[#2a3942] rounded-xl p-1 self-start xl:self-auto">
+          <div className="flex items-center gap-1 bg-[#202c33] border border-[#2a3942] rounded-xl p-1 overflow-x-auto no-scrollbar w-full xl:w-auto">
             {[
               { id: "all", label: `All (${threads.length})` },
               { id: "chat", label: "Chats" },
@@ -326,7 +328,7 @@ export default function AccessibilityMonitorPage() {
                   setCategoryTab(tab.id);
                   setThreadLimit(INITIAL_THREAD_LIMIT);
                 }}
-                className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition ${
                   categoryTab === tab.id
                     ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                     : "text-[#8696a0] hover:text-white"
@@ -363,8 +365,12 @@ export default function AccessibilityMonitorPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Left Column: Merged Threads Inbox */}
-            <div className="lg:col-span-4 rounded-2xl bg-[#111b21] border border-[#222d34] overflow-hidden flex flex-col max-h-[720px]">
+            {/* Left Column: Merged Threads Inbox (hidden on mobile when inspecting a thread) */}
+            <div
+              className={`lg:col-span-4 rounded-2xl bg-[#111b21] border border-[#222d34] overflow-hidden flex-col max-h-[75dvh] lg:max-h-[720px] ${
+                mobileShowThread ? "hidden lg:flex" : "flex"
+              }`}
+            >
               <div className="px-4 py-3 bg-[#202c33]/70 border-b border-[#222d34] flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-200">
                   Conversations & Activity ({filteredThreads.length})
@@ -379,8 +385,11 @@ export default function AccessibilityMonitorPage() {
                   return (
                     <button
                       key={t.threadKey}
-                      onClick={() => setSelectedThreadKey(t.threadKey)}
-                      className={`w-full text-left p-3.5 transition flex items-start gap-3 ${
+                      onClick={() => {
+                        setSelectedThreadKey(t.threadKey);
+                        setMobileShowThread(true);
+                      }}
+                      className={`w-full text-left p-3.5 transition flex items-start gap-3 active:bg-[#202c33]/70 ${
                         isSelected
                           ? "bg-[#202c33] border-l-2 border-l-emerald-400"
                           : "hover:bg-[#202c33]/40"
@@ -451,11 +460,30 @@ export default function AccessibilityMonitorPage() {
             </div>
 
             {/* Right Column: Clean Structured Reader + Unfiltered/Noise Drawers */}
-            <div className="lg:col-span-8 rounded-2xl bg-[#111b21] border border-[#222d34] overflow-hidden flex flex-col">
+            <div
+              className={`lg:col-span-8 rounded-2xl bg-[#111b21] border border-[#222d34] overflow-hidden flex-col ${
+                !mobileShowThread ? "hidden lg:flex" : "flex"
+              }`}
+            >
               {activeThread && (
                 <>
+                  {/* Mobile Back Bar */}
+                  <div className="lg:hidden px-3 py-2.5 bg-[#182229] border-b border-[#222d34] flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setMobileShowThread(false)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 active:opacity-75"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>All Threads</span>
+                    </button>
+                    <span className="text-[11px] text-[#8696a0] font-mono">
+                      {activeThread.snapshotCount} snapshots
+                    </span>
+                  </div>
+
                   {/* Thread Header */}
-                  <div className="p-4 sm:p-5 bg-[#202c33]/70 border-b border-[#222d34] space-y-3">
+                  <div className="p-3.5 sm:p-5 bg-[#202c33]/70 border-b border-[#222d34] space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <div
@@ -512,35 +540,35 @@ export default function AccessibilityMonitorPage() {
                       </button>
                     </div>
 
-                    {/* 4-Tab Bar: Clean Filtered View vs Filtered Noise vs Controls vs Raw Snapshots */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {/* 4-Tab Bar: Horizontally scrollable on mobile */}
+                    <div className="flex items-center gap-1.5 pt-1 overflow-x-auto no-scrollbar">
                       <button
                         onClick={() => setInspectorTab("readable")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
                           inspectorTab === "readable"
                             ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                             : "bg-[#111b21]/70 text-[#8696a0] hover:text-white"
                         }`}
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Filtered Readable ({activeThread.stitchedItems.length})</span>
+                        <span>Readable ({activeThread.stitchedItems.length})</span>
                       </button>
 
                       <button
                         onClick={() => setInspectorTab("noise")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
                           inspectorTab === "noise"
                             ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
                             : "bg-[#111b21]/70 text-[#8696a0] hover:text-white"
                         }`}
                       >
                         <Filter className="w-3.5 h-3.5" />
-                        <span>UI Noise / Chrome ({activeThread.noiseItems.length})</span>
+                        <span>UI Noise ({activeThread.noiseItems.length})</span>
                       </button>
 
                       <button
                         onClick={() => setInspectorTab("controls")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
                           inspectorTab === "controls"
                             ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
                             : "bg-[#111b21]/70 text-[#8696a0] hover:text-white"
@@ -552,14 +580,14 @@ export default function AccessibilityMonitorPage() {
 
                       <button
                         onClick={() => setInspectorTab("raw")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition ${
                           inspectorTab === "raw"
                             ? "bg-purple-500/20 text-purple-300 border border-purple-500/40"
                             : "bg-[#111b21]/70 text-[#8696a0] hover:text-white"
                         }`}
                       >
                         <Code2 className="w-3.5 h-3.5" />
-                        <span>Unfiltered Snapshots ({activeThread.snapshotCount})</span>
+                        <span>Snapshots ({activeThread.snapshotCount})</span>
                       </button>
                     </div>
                   </div>
