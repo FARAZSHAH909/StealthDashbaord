@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
-import { database } from "@/lib/firebase/client";
+import { database, auth } from "@/lib/firebase/client";
+import { onAuthStateChanged } from "firebase/auth";
 import { formatTimeAgo } from "@/lib/utils/formatters";
 import {
   ref,
@@ -69,12 +70,74 @@ export default function RemoteLiveWebRtcPage() {
   const prevBytesRef = useRef({ ts: 0, bytes: 0 });
   const pointerDownRef = useRef(null);
 
-  // Discover devices cleanly from both remote_sessions & device_locations, surfacing any RTDB errors
+  const buildRelayHeaders = useCallback(async () => {
+    const headers = { "Content-Type": "application/json" };
+    try {
+      const token = auth.currentUser ? await auth.currentUser.getIdToken() : "";
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {}
+    return headers;
+  }, []);
+
+  const relayMutation = useCallback(
+    async (action, deviceId, extra = {}) => {
+      const headers = await buildRelayHeaders();
+      const res = await fetch("/api/remote/signal", {
+        method: "PATCH",
+        headers,
+        credentials: "same-origin",
+        body: JSON.stringify({ action, deviceId, ...extra }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `Relay HTTP ${res.status}`);
+      }
+      return res.json();
+    },
+    [buildRelayHeaders]
+  );
+
+  // Discover devices cleanly via both Firebase RTDB WebSocket + same-origin REST relay
+  // so browser adblockers (ERR_BLOCKED_BY_CLIENT) or network switches cannot stall device discovery.
   useEffect(() => {
+    let active = true;
     const remoteMap = new Map();
     const locMap = new Map();
 
+    const applyRemoteObject = (val) => {
+      remoteMap.clear();
+      if (val && typeof val === "object") {
+        for (const [id, data] of Object.entries(val)) {
+          if (!data || typeof data !== "object") continue;
+          remoteMap.set(id, {
+            deviceId: id,
+            deviceModel: data.device_model || "Android Device",
+            onlineReady: Boolean(data.online_ready),
+            readyAt: Number(data.ready_at || data.updated_at || 0),
+            state: data.state || "IDLE",
+          });
+        }
+      }
+    };
+
+    const applyLocationObject = (val) => {
+      locMap.clear();
+      if (val && typeof val === "object") {
+        for (const [id, data] of Object.entries(val)) {
+          const cur = data?.current || {};
+          locMap.set(id, {
+            deviceId: id,
+            deviceModel: cur.device_model || "Android Device",
+            onlineReady: false,
+            readyAt: Number(cur.timestamp || 0),
+            state: "IDLE",
+          });
+        }
+      }
+    };
+
     const syncCombinedDevices = () => {
+      if (!active) return;
       const merged = new Map();
       for (const [id, info] of locMap.entries()) {
         merged.set(id, { ...info, webrtcReady: false });
@@ -93,44 +156,53 @@ export default function RemoteLiveWebRtcPage() {
       setSelectedDeviceId((prev) => (prev || (list.length > 0 ? list[0].deviceId : "")));
     };
 
+    const pollViaRelay = async () => {
+      try {
+        const headers = await buildRelayHeaders();
+        const res = await fetch("/api/remote/signal", {
+          method: "GET",
+          headers,
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => null);
+        if (!active || !res.ok || !data) return;
+        applyRemoteObject(data.remoteSessions);
+        applyLocationObject(data.deviceLocations);
+        syncCombinedDevices();
+        setSignalError(null);
+        if (data.iceConfig && typeof data.iceConfig === "object") {
+          setTurnUrls((prev) => prev || data.iceConfig.turn_urls || "");
+          setTurnUsername((prev) => prev || data.iceConfig.turn_username || "");
+          setTurnCredential((prev) => prev || data.iceConfig.turn_credential || "");
+          setMeteredApiUrl((prev) => prev || data.iceConfig.metered_api_url || "");
+        }
+      } catch {}
+    };
+
+    pollViaRelay();
+    const unsubAuth = onAuthStateChanged(auth, () => {
+      pollViaRelay();
+    });
+    const pollTimer = setInterval(pollViaRelay, 4000);
+
     const unsubRemote = onValue(
       ref(database, "remote_sessions"),
       (snap) => {
         setSignalError(null);
-        remoteMap.clear();
-        const val = snap.val() || {};
-        for (const [id, data] of Object.entries(val)) {
-          if (!data || typeof data !== "object") continue;
-          remoteMap.set(id, {
-            deviceId: id,
-            deviceModel: data.device_model || "Android Device",
-            onlineReady: Boolean(data.online_ready),
-            readyAt: Number(data.ready_at || data.updated_at || 0),
-            state: data.state || "IDLE",
-          });
-        }
+        applyRemoteObject(snap.val());
         syncCombinedDevices();
       },
       (err) => {
-        setSignalError("RTDB remote_sessions error: " + err.message);
+        // Relay poll still keeps UI alive; only show if no devices loaded
+        setSignalError((prev) => prev || "RTDB WebSocket notice: " + err.message);
       }
     );
 
     const unsubLoc = onValue(
       ref(database, "device_locations"),
       (snap) => {
-        locMap.clear();
-        const val = snap.val() || {};
-        for (const [id, data] of Object.entries(val)) {
-          const cur = data?.current || {};
-          locMap.set(id, {
-            deviceId: id,
-            deviceModel: cur.device_model || "Android Device",
-            onlineReady: false,
-            readyAt: Number(cur.timestamp || 0),
-            state: "IDLE",
-          });
-        }
+        applyLocationObject(snap.val());
         syncCombinedDevices();
       },
       () => {}
@@ -147,10 +219,13 @@ export default function RemoteLiveWebRtcPage() {
     }).catch(() => {});
 
     return () => {
+      active = false;
+      clearInterval(pollTimer);
+      unsubAuth();
       unsubRemote();
       unsubLoc();
     };
-  }, []);
+  }, [buildRelayHeaders]);
 
   const cleanupWebRtc = useCallback(() => {
     if (heartbeatTimerRef.current) {
@@ -186,14 +261,11 @@ export default function RemoteLiveWebRtcPage() {
     setSessionState("IDLE");
     setSessionDetail("Session closed cleanly");
     if (devId) {
-      try {
-        await update(ref(database, `remote_sessions/${devId}`), {
-          command: "STOP",
-          updated_at: Date.now(),
-        });
-      } catch {}
+      const stopPayload = { command: "STOP", updated_at: Date.now() };
+      update(ref(database, `remote_sessions/${devId}`), stopPayload).catch(() => {});
+      relayMutation("update_session", devId, { payload: stopPayload }).catch(() => {});
     }
-  }, [selectedDeviceId, cleanupWebRtc]);
+  }, [selectedDeviceId, cleanupWebRtc, relayMutation]);
 
   useEffect(() => {
     return () => {
@@ -255,11 +327,14 @@ export default function RemoteLiveWebRtcPage() {
 
     pc.onicecandidate = (event) => {
       if (event.candidate && selectedDeviceId) {
-        push(ref(database, `remote_sessions/${selectedDeviceId}/ice_viewer`), {
+        const candPayload = {
           candidate: event.candidate.candidate,
           sdpMid: event.candidate.sdpMid,
           sdpMLineIndex: event.candidate.sdpMLineIndex,
-        }).catch(() => {});
+        };
+        push(ref(database, `remote_sessions/${selectedDeviceId}/ice_viewer`), candPayload).catch(() => {
+          relayMutation("push_ice", selectedDeviceId, { candidate: candPayload }).catch(() => {});
+        });
       }
     };
 
@@ -272,29 +347,37 @@ export default function RemoteLiveWebRtcPage() {
     };
 
     const requestId = `req_${Date.now()}`;
+    const startPayload = {
+      command: "START",
+      request_id: requestId,
+      requested_at: Date.now(),
+      heartbeat_at: Date.now(),
+      offer: null,
+      answer: null,
+      ice_device: null,
+      ice_viewer: null,
+    };
     try {
       setSignalError(null);
-      await update(ref(database, `remote_sessions/${selectedDeviceId}`), {
-        command: "START",
-        request_id: requestId,
-        requested_at: Date.now(),
-        heartbeat_at: Date.now(),
-        offer: null,
-        answer: null,
-        ice_device: null,
-        ice_viewer: null,
-      });
+      await relayMutation("update_session", selectedDeviceId, { payload: startPayload });
+      update(ref(database, `remote_sessions/${selectedDeviceId}`), startPayload).catch(() => {});
     } catch (err) {
-      cleanupWebRtc();
-      setSessionState("ERROR");
-      setSessionDetail("Failed to write WebRTC start command to Firebase RTDB.");
-      setSignalError("RTDB write error on remote_sessions: " + err.message);
-      return;
+      try {
+        await update(ref(database, `remote_sessions/${selectedDeviceId}`), startPayload);
+      } catch (sdkErr) {
+        cleanupWebRtc();
+        setSessionState("ERROR");
+        setSessionDetail("Failed to write WebRTC start command to Firebase RTDB.");
+        setSignalError("RTDB write error on remote_sessions: " + (sdkErr?.message || err.message));
+        return;
+      }
     }
 
     heartbeatTimerRef.current = setInterval(() => {
       if (selectedDeviceId) {
-        set(ref(database, `remote_sessions/${selectedDeviceId}/heartbeat_at`), Date.now()).catch(() => {});
+        const now = Date.now();
+        set(ref(database, `remote_sessions/${selectedDeviceId}/heartbeat_at`), now).catch(() => {});
+        relayMutation("update_session", selectedDeviceId, { payload: { heartbeat_at: now } }).catch(() => {});
       }
     }, 6000);
 
@@ -331,14 +414,13 @@ export default function RemoteLiveWebRtcPage() {
     }, 2000);
   };
 
-  // Subscribe to signaling changes on active device
+  // Subscribe to signaling changes on active device via both WebSocket + same-origin REST relay
   useEffect(() => {
     if (!selectedDeviceId) return;
-    const sessionRef = ref(database, `remote_sessions/${selectedDeviceId}`);
+    let active = true;
 
-    const unsub = onValue(sessionRef, async (snap) => {
-      const val = snap.val();
-      if (!val) return;
+    const processSessionSnapshot = async (val) => {
+      if (!active || !val || typeof val !== "object") return;
       if (val.state) setSessionState(val.state);
       if (typeof val.detail === "string") setSessionDetail(val.detail);
       setAccessibilityReady(Boolean(val.accessibility_ready));
@@ -350,13 +432,16 @@ export default function RemoteLiveWebRtcPage() {
       if (val.offer?.sdp && offerAppliedRef.current !== val.offer.sdp) {
         offerAppliedRef.current = val.offer.sdp;
         try {
-          await pc.setRemoteDescription(new RTCSessionDescription({ type: val.offer.type || "offer", sdp: val.offer.sdp }));
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({ type: val.offer.type || "offer", sdp: val.offer.sdp })
+          );
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          await set(ref(database, `remote_sessions/${selectedDeviceId}/answer`), {
-            type: answer.type,
-            sdp: answer.sdp,
-          });
+          const answerPayload = { type: answer.type, sdp: answer.sdp };
+          set(ref(database, `remote_sessions/${selectedDeviceId}/answer`), answerPayload).catch(() => {});
+          await relayMutation("update_session", selectedDeviceId, {
+            payload: { answer: answerPayload },
+          }).catch(() => {});
         } catch (err) {
           setSessionDetail("WebRTC SDP handshake error: " + err.message);
         }
@@ -372,10 +457,35 @@ export default function RemoteLiveWebRtcPage() {
           } catch {}
         }
       }
+    };
+
+    const sessionRef = ref(database, `remote_sessions/${selectedDeviceId}`);
+    const unsub = onValue(sessionRef, (snap) => {
+      processSessionSnapshot(snap.val());
     });
 
-    return () => unsub();
-  }, [selectedDeviceId]);
+    const relayPoll = setInterval(async () => {
+      try {
+        const headers = await buildRelayHeaders();
+        const res = await fetch(`/api/remote/signal?deviceId=${encodeURIComponent(selectedDeviceId)}`, {
+          method: "GET",
+          headers,
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.session) {
+          await processSessionSnapshot(data.session);
+        }
+      } catch {}
+    }, 1500);
+
+    return () => {
+      active = false;
+      clearInterval(relayPoll);
+      unsub();
+    };
+  }, [selectedDeviceId, buildRelayHeaders, relayMutation]);
 
   const sendControlCommand = useCallback((payload) => {
     const dc = dcRef.current;
@@ -446,21 +556,28 @@ export default function RemoteLiveWebRtcPage() {
 
   const handleSaveIceConfig = async (e) => {
     e.preventDefault();
+    const payload = {
+      turn_urls: turnUrls.trim(),
+      turn_username: turnUsername.trim(),
+      turn_credential: turnCredential.trim(),
+      metered_api_url: meteredApiUrl.trim(),
+      updated_at: Date.now(),
+    };
     try {
-      await set(ref(database, "admin_config/webrtc_ice"), {
-        turn_urls: turnUrls.trim(),
-        turn_username: turnUsername.trim(),
-        turn_credential: turnCredential.trim(),
-        metered_api_url: meteredApiUrl.trim(),
-        updated_at: Date.now(),
-      });
+      await relayMutation("ice_config", "", { payload });
+      set(ref(database, "admin_config/webrtc_ice"), payload).catch(() => {});
       setIceSaveMsg("STUN/TURN relay config saved cleanly for both Dashboard & Phone.");
       setTimeout(() => {
         setIceSaveMsg("");
         setIceModalOpen(false);
       }, 900);
     } catch (err) {
-      setIceSaveMsg("Failed to save ICE config: " + err.message);
+      try {
+        await set(ref(database, "admin_config/webrtc_ice"), payload);
+        setIceSaveMsg("STUN/TURN relay config saved cleanly for both Dashboard & Phone.");
+      } catch (sdkErr) {
+        setIceSaveMsg("Failed to save ICE config: " + (sdkErr?.message || err.message));
+      }
     }
   };
 
