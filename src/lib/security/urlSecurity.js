@@ -73,8 +73,8 @@ export function validateUrlParams(searchParams) {
       return { valid: false, reason: "DANGEROUS_PAYLOAD_IN_PARAMS" };
     }
 
-    // 5. Length limit on individual query parameter values (prevent ReDoS or memory exhaustion)
-    if (value.length > 2048) {
+    // 5. Length limit on individual query parameter values (allow OAuth state tokens cleanly)
+    if (value.length > 4096) {
       return { valid: false, reason: "EXCESSIVE_PARAM_LENGTH" };
     }
   }

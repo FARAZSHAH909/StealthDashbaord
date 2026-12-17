@@ -148,9 +148,16 @@ export async function exchangeCodeForTokens({ code, clientId, clientSecret, redi
     body: params.toString(),
     cache: "no-store",
   });
-  const data = await res.json();
+  const text = await res.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error_description: text || `HTTP ${res.status}` };
+  }
   if (!res.ok || data.error) {
-    throw new Error(data.error_description || data.error || `Token exchange HTTP ${res.status}`);
+    const detail = [data.error, data.error_description].filter(Boolean).join(" — ");
+    throw new Error(detail || `Token exchange HTTP ${res.status}`);
   }
   return data;
 }

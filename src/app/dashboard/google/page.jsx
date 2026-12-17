@@ -60,6 +60,7 @@ export default function GoogleWorkspacePage() {
   const [clientSecretInput, setClientSecretInput] = useState("");
   const [savingConfig, setSavingConfig] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
+  const [copiedAuthLink, setCopiedAuthLink] = useState(false);
 
   // Gmail State
   const [gmailQuery, setGmailQuery] = useState("");
@@ -291,9 +292,11 @@ export default function GoogleWorkspacePage() {
     }
   };
 
-  const handleStartOAuth = async (pushToDevice = false) => {
+  const handleStartOAuth = async (mode = "dashboard") => {
     setErrorBanner("");
     setStatusBanner(null);
+    const pushToDevice = mode === "phone";
+    const copyOnly = mode === "copy";
     try {
       const headers = await getAuthHeaders();
       const res = await fetch("/api/google/auth-url", {
@@ -302,13 +305,21 @@ export default function GoogleWorkspacePage() {
         body: JSON.stringify({
           deviceId: selectedDeviceId || "",
           pushToDevice,
+          copyMode: copyOnly,
         }),
       });
       const data = await safeJson(res);
       if (!res.ok || !data?.authUrl) {
         throw new Error(data?.error || "Could not create Google OAuth link");
       }
-      if (pushToDevice) {
+      if (copyOnly) {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(data.authUrl);
+        }
+        setCopiedAuthLink(true);
+        setTimeout(() => setCopiedAuthLink(false), 2500);
+        setStatusBanner("Google OAuth authorization link copied to clipboard.");
+      } else if (pushToDevice) {
         setStatusBanner(
           "Google OAuth authorization notification sent to selected device browser."
         );
@@ -452,7 +463,7 @@ export default function GoogleWorkspacePage() {
             </button>
 
             <button
-              onClick={() => handleStartOAuth(false)}
+              onClick={() => handleStartOAuth("dashboard")}
               disabled={!configured}
               className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition"
             >
@@ -460,9 +471,19 @@ export default function GoogleWorkspacePage() {
               <span>Connect on Dashboard</span>
             </button>
 
+            <button
+              onClick={() => handleStartOAuth("copy")}
+              disabled={!configured}
+              className="px-3 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] disabled:opacity-45 border border-[#2a3942] text-xs font-medium text-emerald-300 flex items-center gap-1.5 transition"
+              title="Copy shareable Google OAuth permission link"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>{copiedAuthLink ? "Copied Link!" : "Copy Auth Link"}</span>
+            </button>
+
             {selectedDeviceId && (
               <button
-                onClick={() => handleStartOAuth(true)}
+                onClick={() => handleStartOAuth("phone")}
                 disabled={!configured}
                 className="px-3 py-2 rounded-xl bg-[#202c33] hover:bg-[#2a3942] disabled:opacity-45 border border-[#2a3942] text-xs font-medium text-cyan-300 flex items-center gap-1.5 transition"
                 title="Send OAuth consent notification directly to selected phone"

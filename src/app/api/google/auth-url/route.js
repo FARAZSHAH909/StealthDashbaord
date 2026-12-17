@@ -49,7 +49,8 @@ export const POST = secureApiHandler({
       clientSecret: appConfig.clientSecret,
       redirectUri,
       deviceId,
-      fromDevice: pushToDevice,
+      fromDevice: pushToDevice || Boolean(body?.copyMode),
+      adminToken: idToken || "",
       nonce: crypto.randomBytes(12).toString("hex"),
       ts: Date.now(),
     });
