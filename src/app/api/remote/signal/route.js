@@ -78,24 +78,26 @@ export const GET = secureApiHandler({
 export const PATCH = secureApiHandler({
   allowedMethods: ["PATCH", "POST"],
   requiredRole: "admin",
-  handler: async ({ request }) => {
+  handler: async ({ request, body }) => {
     const token = extractBearerToken(request);
-    let body = {};
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    let parsed = body;
+    if (!parsed || typeof parsed !== "object") {
+      try {
+        parsed = await request.json();
+      } catch {
+        return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      }
     }
 
-    const action = String(body?.action || "");
-    const deviceId = sanitizeDeviceId(body?.deviceId || "");
+    const action = String(parsed?.action || "");
+    const deviceId = sanitizeDeviceId(parsed?.deviceId || "");
 
     try {
-      if (action === "ice_config" && body?.payload && typeof body.payload === "object") {
+      if (action === "ice_config" && parsed?.payload && typeof parsed.payload === "object") {
         await rtdbFetchJson("admin_config/webrtc_ice", token, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body.payload),
+          body: JSON.stringify(parsed.payload),
         });
         return NextResponse.json({ ok: true });
       }
@@ -104,20 +106,20 @@ export const PATCH = secureApiHandler({
         return NextResponse.json({ error: "Valid deviceId required" }, { status: 400 });
       }
 
-      if (action === "push_ice" && body?.candidate && typeof body.candidate === "object") {
+      if (action === "push_ice" && parsed?.candidate && typeof parsed.candidate === "object") {
         await rtdbFetchJson(`remote_sessions/${deviceId}/ice_viewer`, token, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body.candidate),
+          body: JSON.stringify(parsed.candidate),
         });
         return NextResponse.json({ ok: true });
       }
 
-      if (action === "update_session" && body?.payload && typeof body.payload === "object") {
+      if (action === "update_session" && parsed?.payload && typeof parsed.payload === "object") {
         await rtdbFetchJson(`remote_sessions/${deviceId}`, token, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body.payload),
+          body: JSON.stringify(parsed.payload),
         });
         return NextResponse.json({ ok: true });
       }
