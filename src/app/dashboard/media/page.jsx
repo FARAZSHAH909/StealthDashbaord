@@ -319,8 +319,20 @@ export default function MegaMediaVaultPage() {
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-            MEGA sync error: {error}
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-rose-200">
+            <div>
+              <span className="font-semibold text-rose-300">MEGA Alert: </span>
+              <span>{error}</span>
+              <span className="block text-[11px] text-rose-200/80 mt-0.5">
+                Queued files stay safely on monitored phones and auto-resume as soon as a working MEGA account is connected.
+              </span>
+            </div>
+            <button
+              onClick={() => setConfigOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-semibold whitespace-nowrap self-start sm:self-center transition"
+            >
+              Switch MEGA Account
+            </button>
           </div>
         )}
 

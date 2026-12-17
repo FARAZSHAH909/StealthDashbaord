@@ -4,7 +4,7 @@ import { KeyVaultProvider } from "@/lib/encryption/KeyVaultContext";
 import ErrorBoundary from "@/components/common/ErrorBoundary";
 
 export const metadata = {
-  title: "EchoDesk Portal | Production Telemetry & Analytics",
+  title: "Echo Dashboard Portal",
   description: "Secure, Web Crypto AES-256-GCM compliant monitoring dashboard with real-time Firebase synchronization.",
 };
 

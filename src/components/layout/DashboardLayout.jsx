@@ -32,11 +32,28 @@ export default function DashboardLayout({ children, title, subtitle }) {
     }
   }, [user, authLoading, router]);
 
-  // Publish active HTTPS dashboard origin to RTDB so Android MEGA bridge auto-discovers it
+  // Publish active HTTPS dashboard origin & sync encrypted MEGA session to RTDB automatically on login (no clicks needed)
   useEffect(() => {
-    if (user && typeof window !== "undefined" && window.location.origin.startsWith("https://")) {
+    if (!user) return;
+    if (typeof window !== "undefined" && window.location.origin.startsWith("https://")) {
       set(ref(database, "admin_config/dashboard_origin"), window.location.origin).catch(() => {});
     }
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await user.getIdToken();
+        if (!cancelled && token) {
+          await fetch("/api/mega/config", {
+            method: "GET",
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   if (authLoading) {

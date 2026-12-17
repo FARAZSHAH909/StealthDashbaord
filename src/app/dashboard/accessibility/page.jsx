@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import DashboardLayout from "@/components/layout/DashboardLayout";
 import { useAccessibilityData } from "@/hooks/useAccessibilityData";
+import { groupThreadsByApp } from "@/lib/accessibility/accessibilityParser";
 import { formatFullDateTime, formatTimeAgo, getAppMeta } from "@/lib/utils/formatters";
 import {
   Eye,
@@ -61,6 +62,22 @@ export default function AccessibilityMonitorPage() {
   const appOptions = useMemo(() => {
     return Array.from(new Set(threads.map((t) => t.appPackage))).sort();
   }, [threads]);
+
+  const appGroups = useMemo(() => {
+    const deviceScoped =
+      selectedDevice === "all"
+        ? threads
+        : threads.filter((t) => t.deviceId === selectedDevice);
+    return groupThreadsByApp(deviceScoped);
+  }, [threads, selectedDevice]);
+
+  const screenTypeLabel = (type) => {
+    if (type === "chat_thread") return "Chat";
+    if (type === "inbox_list") return "Inbox";
+    if (type === "social_feed") return "Feed/Video";
+    if (type === "browser_page") return "Web";
+    return "Screen";
+  };
 
   const filteredThreads = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -340,6 +357,49 @@ export default function AccessibilityMonitorPage() {
           </div>
         </div>
 
+        {/* Exact App-Wise Organization Pills (Never mixes WhatsApp / WhatsApp Business / Gmail / YouTube) */}
+        {appGroups.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button
+              onClick={() => {
+                setSelectedApp("all");
+                setThreadLimit(INITIAL_THREAD_LIMIT);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition flex-shrink-0 ${
+                selectedApp === "all"
+                  ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                  : "bg-[#111b21] border-[#222d34] text-[#8696a0] hover:text-white"
+              }`}
+            >
+              All Apps ({threads.length})
+            </button>
+            {appGroups.map((grp) => {
+              const meta = getAppMeta(grp.appPackage);
+              const active = selectedApp === grp.appPackage;
+              return (
+                <button
+                  key={grp.appPackage}
+                  onClick={() => {
+                    setSelectedApp(grp.appPackage);
+                    setThreadLimit(INITIAL_THREAD_LIMIT);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap border flex items-center gap-1.5 transition flex-shrink-0 ${
+                    active
+                      ? "bg-[#202c33] border-emerald-500/50 text-white"
+                      : "bg-[#111b21] border-[#222d34] text-slate-300 hover:bg-[#202c33]/60"
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full ${meta.color}`} />
+                  <span>{meta.name}</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/30 text-[#8696a0]">
+                    {grp.threadCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {error && (
           <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 flex-shrink-0" />
@@ -414,6 +474,9 @@ export default function AccessibilityMonitorPage() {
                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                           <span className="text-[10px] font-medium text-emerald-400">
                             {meta.name}
+                          </span>
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#0c1317] text-cyan-300 border border-[#222d34]">
+                            {screenTypeLabel(t.screenType)}
                           </span>
                           {t.phoneNumber && t.phoneNumber !== t.contactName && (
                             <span className="text-[10px] font-mono text-cyan-300">
@@ -501,12 +564,23 @@ export default function AccessibilityMonitorPage() {
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
                               {getAppMeta(activeThread.appPackage).name}
                             </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#111b21] border border-[#2a3942] text-slate-300 font-medium">
+                              {screenTypeLabel(activeThread.screenType)}
+                            </span>
                             {activeThread.phoneNumber && (
                               <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 font-mono">
                                 <Phone className="w-3 h-3" />
                                 {activeThread.phoneNumber}
                               </span>
                             )}
+                            {(activeThread.channelMeta || []).map((cm, i) => (
+                              <span
+                                key={`cm-${i}`}
+                                className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/20"
+                              >
+                                {cm}
+                              </span>
+                            ))}
                           </div>
                           <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[#8696a0] mt-0.5">
                             <span className="flex items-center gap-1">
@@ -672,6 +746,37 @@ export default function AccessibilityMonitorPage() {
                         ) : activeThread.isChatScreen ? (
                           <div className="space-y-2.5">
                             {displayedItems.map((entry, idx) => {
+                              if (entry.kind === "date_divider") {
+                                return (
+                                  <div key={idx} className="flex justify-center my-2">
+                                    <span className="text-[10px] font-semibold px-3 py-0.5 rounded-full bg-[#182229] text-cyan-300 border border-[#2a3942]">
+                                      {entry.text}
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              if (entry.kind === "heading") {
+                                return (
+                                  <div
+                                    key={idx}
+                                    className="px-3 py-1.5 rounded-xl bg-[#182229] border-l-2 border-l-emerald-400 text-xs font-bold text-emerald-300"
+                                  >
+                                    {entry.text}
+                                  </div>
+                                );
+                              }
+
+                              if (entry.kind === "action_cta") {
+                                return (
+                                  <div key={idx} className="inline-flex mr-1.5">
+                                    <span className="text-[11px] px-2.5 py-1 rounded-full bg-[#202c33] text-cyan-300 border border-cyan-500/30 font-medium">
+                                      ↗ {entry.text}
+                                    </span>
+                                  </div>
+                                );
+                              }
+
                               const isOutgoing =
                                 entry.role === "outgoing" || entry.role === "media_outgoing";
                               const isIncoming =
@@ -679,10 +784,15 @@ export default function AccessibilityMonitorPage() {
 
                               if (!isOutgoing && !isIncoming) {
                                 return (
-                                  <div key={idx} className="flex justify-center my-1.5">
-                                    <span className="text-[11px] px-3 py-1 rounded-full bg-[#182229] text-slate-300 border border-[#222d34]">
+                                  <div key={idx} className="p-3 rounded-xl bg-[#111b21] border border-[#222d34] text-slate-200 text-[13px]">
+                                    <p className="whitespace-pre-wrap break-words leading-relaxed">
                                       {entry.isMedia ? `📷 ${entry.text}` : entry.text}
-                                    </span>
+                                    </p>
+                                    {(entry.time || entry.capturedAt) && (
+                                      <span className="text-[10px] text-[#8696a0] font-mono mt-1 inline-block">
+                                        {entry.time || formatTimeAgo(entry.capturedAt)}
+                                      </span>
+                                    )}
                                   </div>
                                 );
                               }
@@ -733,37 +843,106 @@ export default function AccessibilityMonitorPage() {
                           </div>
                         ) : (
                           <div className="space-y-2.5">
-                            {displayedItems.map((entry, idx) => (
-                              <div
-                                key={idx}
-                                className="p-3 rounded-xl bg-[#111b21] border border-[#222d34] flex items-start gap-3"
-                              >
-                                {entry.isMedia ? (
-                                  <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center flex-shrink-0 text-cyan-300">
-                                    <ImageIcon className="w-4 h-4" />
-                                  </div>
-                                ) : (
-                                  <div className="w-6 h-6 rounded-lg bg-[#202c33] flex items-center justify-center flex-shrink-0 text-[#8696a0] mt-0.5">
-                                    <Type className="w-3.5 h-3.5" />
-                                  </div>
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  {entry.isMedia && (
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 block mb-0.5">
-                                      Image / Video / Media
+                            {displayedItems.map((entry, idx) => {
+                              if (entry.kind === "date_divider") {
+                                return (
+                                  <div key={idx} className="flex justify-center my-2">
+                                    <span className="text-[10px] font-semibold px-3 py-0.5 rounded-full bg-[#182229] text-cyan-300 border border-[#2a3942]">
+                                      {entry.text}
                                     </span>
-                                  )}
-                                  <p className="text-[13px] text-slate-100 break-words leading-relaxed">
-                                    {entry.text}
-                                  </p>
-                                  {(entry.time || entry.capturedAt) && (
-                                    <span className="text-[10px] text-[#8696a0] font-mono mt-1 inline-block">
-                                      {entry.time || formatFullDateTime(entry.capturedAt)}
+                                  </div>
+                                );
+                              }
+
+                              if (entry.kind === "heading") {
+                                return (
+                                  <div
+                                    key={idx}
+                                    className="p-2.5 rounded-xl bg-[#182229] border-l-2 border-l-emerald-400 flex items-center justify-between gap-2"
+                                  >
+                                    <span className="text-xs font-bold text-emerald-300">
+                                      {entry.text}
                                     </span>
+                                    <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                                      Heading
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              if (entry.kind === "inbox_row") {
+                                return (
+                                  <div
+                                    key={idx}
+                                    className="p-3 rounded-xl bg-[#111b21] border border-[#222d34] hover:border-[#2a3942] transition flex items-start justify-between gap-3"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-xs font-bold text-white truncate">
+                                          {entry.sender}
+                                        </span>
+                                        {entry.unread && (
+                                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">
+                                            Unread
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-xs text-slate-300 mt-1 break-words leading-relaxed">
+                                        {entry.text}
+                                      </p>
+                                    </div>
+                                    {entry.time && (
+                                      <span className="text-[10px] text-cyan-300 font-mono flex-shrink-0">
+                                        {entry.time}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              }
+
+                              if (entry.kind === "action_cta") {
+                                return (
+                                  <span
+                                    key={idx}
+                                    className="inline-flex mr-1.5 text-[11px] px-2.5 py-1 rounded-full bg-[#202c33] text-cyan-300 border border-cyan-500/30 font-medium"
+                                  >
+                                    ↗ {entry.text}
+                                  </span>
+                                );
+                              }
+
+                              return (
+                                <div
+                                  key={idx}
+                                  className="p-3 rounded-xl bg-[#111b21] border border-[#222d34] flex items-start gap-3"
+                                >
+                                  {entry.isMedia ? (
+                                    <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center flex-shrink-0 text-cyan-300">
+                                      <ImageIcon className="w-4 h-4" />
+                                    </div>
+                                  ) : (
+                                    <div className="w-6 h-6 rounded-lg bg-[#202c33] flex items-center justify-center flex-shrink-0 text-[#8696a0] mt-0.5">
+                                      <Type className="w-3.5 h-3.5" />
+                                    </div>
                                   )}
+                                  <div className="min-w-0 flex-1">
+                                    {entry.isMedia && (
+                                      <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 block mb-0.5">
+                                        Image / Video / Media
+                                      </span>
+                                    )}
+                                    <p className="text-[13px] text-slate-100 break-words leading-relaxed">
+                                      {entry.text}
+                                    </p>
+                                    {(entry.time || entry.capturedAt) && (
+                                      <span className="text-[10px] text-[#8696a0] font-mono mt-1 inline-block">
+                                        {entry.time || formatFullDateTime(entry.capturedAt)}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
 

@@ -10,7 +10,100 @@ let cachedStorage = null;
 let cachedEmail = null;
 let connectingPromise = null;
 let cachedInventory = { fetchedAt: 0, items: [], account: null };
+let lastPublishedSid = null;
+let lastPublishedAt = 0;
 const INVENTORY_TTL_MS = 12_000;
+const SESSION_PUBLISH_TTL_MS = 5 * 60 * 1000;
+
+function getRtdbBaseUrl() {
+  return (process.env.FIREBASE_DATABASE_URL || "https://stealthapp-50da2-default-rtdb.firebaseio.com").replace(/\/+$/, "");
+}
+
+function classifyMegaError(err) {
+  const msg = String(err?.message || err || "");
+  if (/-16\b|blocked|suspended|locked|banned/i.test(msg)) {
+    return { code: "ACCOUNT_LOCKED", message: msg };
+  }
+  if (/-17\b|-4\b|quota|storage full|overquota/i.test(msg)) {
+    return { code: "QUOTA_FULL", message: msg };
+  }
+  if (/-15\b|esid|expired|session/i.test(msg)) {
+    return { code: "SESSION_EXPIRED", message: msg };
+  }
+  if (/-9\b|enoent|eaccess/i.test(msg)) {
+    return { code: "AUTH_OR_ACCESS", message: msg };
+  }
+  return { code: "MEGA_ERROR", message: msg };
+}
+
+export async function publishMegaHealthToRtdb(firebaseIdToken, health) {
+  if (!firebaseIdToken) return;
+  try {
+    await fetch(
+      `${getRtdbBaseUrl()}/admin_config/mega_health.json?auth=${encodeURIComponent(firebaseIdToken)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...health,
+          updated_at: Date.now(),
+        }),
+      }
+    );
+  } catch {}
+}
+
+export async function publishMegaSessionToRtdb({
+  storage,
+  creds,
+  firebaseIdToken = null,
+  force = false,
+} = {}) {
+  if (!firebaseIdToken || !storage || !storage.sid || !storage.aes?.key) return false;
+  const now = Date.now();
+  if (!force && lastPublishedSid === storage.sid && now - lastPublishedAt < SESSION_PUBLISH_TTL_MS) {
+    return true;
+  }
+  try {
+    const folderName = creds?.folderName || DEFAULT_BACKUP_FOLDER;
+    const targetFolder = await getOrCreateBackupFolder(storage, folderName);
+    const sessionJson = JSON.stringify({
+      sid: storage.sid,
+      masterKeyB64: Buffer.from(storage.aes.key).toString("base64"),
+      folderNodeId: targetFolder.nodeId,
+      folderName,
+      email: creds?.email || "",
+      updatedAt: now,
+    });
+    const encryptedSession = encryptSecret(sessionJson);
+    const res = await fetch(
+      `${getRtdbBaseUrl()}/admin_config/mega_session.json?auth=${encodeURIComponent(firebaseIdToken)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          encrypted_session: encryptedSession,
+          folder_name: folderName,
+          updated_at: now,
+        }),
+      }
+    );
+    if (res.ok) {
+      lastPublishedSid = storage.sid;
+      lastPublishedAt = now;
+      await publishMegaHealthToRtdb(firebaseIdToken, {
+        state: "healthy",
+        code: "OK",
+        message: "Direct MEGA session synced automatically",
+        email: creds?.email || "",
+      });
+      return true;
+    }
+  } catch (err) {
+    console.warn("[MegaService] Could not publish MEGA session to RTDB:", err.message);
+  }
+  return false;
+}
 
 const PHOTO_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg"]);
 const VIDEO_EXTS = new Set(["mp4", "mov", "mkv", "webm", "avi", "3gp", "m4v", "flv"]);
@@ -133,6 +226,8 @@ export function resetMegaCache() {
   cachedStorage = null;
   cachedEmail = null;
   connectingPromise = null;
+  lastPublishedSid = null;
+  lastPublishedAt = 0;
   cachedInventory = { fetchedAt: 0, items: [], account: null };
 }
 
@@ -153,11 +248,13 @@ export async function getMegaStorage(forceReconnect = false, firebaseIdToken = n
   }
 
   if (cachedStorage && cachedEmail === creds.email && cachedStorage.status === "ready") {
+    publishMegaSessionToRtdb({ storage: cachedStorage, creds, firebaseIdToken }).catch(() => {});
     return { storage: cachedStorage, creds };
   }
 
   if (connectingPromise) {
     const storage = await connectingPromise;
+    publishMegaSessionToRtdb({ storage, creds, firebaseIdToken }).catch(() => {});
     return { storage, creds };
   }
 
@@ -175,7 +272,17 @@ export async function getMegaStorage(forceReconnect = false, firebaseIdToken = n
 
   try {
     const storage = await connectingPromise;
+    await publishMegaSessionToRtdb({ storage, creds, firebaseIdToken, force: forceReconnect });
     return { storage, creds };
+  } catch (err) {
+    const classified = classifyMegaError(err);
+    await publishMegaHealthToRtdb(firebaseIdToken, {
+      state: "error",
+      code: classified.code,
+      message: classified.message,
+      email: creds.email,
+    });
+    throw err;
   } finally {
     connectingPromise = null;
   }
