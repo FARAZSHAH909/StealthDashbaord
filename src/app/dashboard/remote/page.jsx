@@ -1,0 +1,731 @@
+"use client";
+
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import DashboardLayout from "@/components/layout/DashboardLayout";
+import { database } from "@/lib/firebase/client";
+import { formatTimeAgo } from "@/lib/utils/formatters";
+import {
+  ref,
+  onValue,
+  set,
+  update,
+  push,
+  get,
+} from "firebase/database";
+import {
+  Cast,
+  Play,
+  Square,
+  Smartphone,
+  Wifi,
+  ArrowLeft,
+  Home,
+  LayoutGrid,
+  Bell,
+  ArrowUp,
+  ArrowDown,
+  Settings,
+  ShieldCheck,
+  Radio,
+  CheckCircle2,
+  AlertTriangle,
+  X,
+} from "lucide-react";
+
+const DEFAULT_STUN_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+  { urls: "stun:stun3.l.google.com:19302" },
+];
+
+export default function RemoteLiveWebRtcPage() {
+  const [devices, setDevices] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const [sessionState, setSessionState] = useState("IDLE");
+  const [sessionDetail, setSessionDetail] = useState("");
+  const [accessibilityReady, setAccessibilityReady] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [dcOpen, setDcOpen] = useState(false);
+  const [statsInfo, setStatsInfo] = useState({ fps: 0, kbps: 0, path: "STUN/P2P" });
+  const [tapRipple, setTapRipple] = useState(null);
+
+  // Free STUN / Optional Free TURN Config Modal
+  const [iceModalOpen, setIceModalOpen] = useState(false);
+  const [turnUrls, setTurnUrls] = useState("");
+  const [turnUsername, setTurnUsername] = useState("");
+  const [turnCredential, setTurnCredential] = useState("");
+  const [meteredApiUrl, setMeteredApiUrl] = useState("");
+  const [iceSaveMsg, setIceSaveMsg] = useState("");
+
+  const videoRef = useRef(null);
+  const pcRef = useRef(null);
+  const dcRef = useRef(null);
+  const offerAppliedRef = useRef("");
+  const seenDeviceIceRef = useRef(new Set());
+  const heartbeatTimerRef = useRef(null);
+  const statsTimerRef = useRef(null);
+  const prevBytesRef = useRef({ ts: 0, bytes: 0 });
+  const pointerDownRef = useRef(null);
+
+  // Discover devices from both remote_sessions & existing telemetry nodes
+  useEffect(() => {
+    const unsubRemote = onValue(ref(database, "remote_sessions"), (snap) => {
+      const val = snap.val() || {};
+      const list = Object.entries(val).map(([id, data]) => ({
+        deviceId: id,
+        deviceModel: data?.device_model || "Android Device",
+        onlineReady: Boolean(data?.online_ready),
+        readyAt: Number(data?.ready_at || data?.updated_at || 0),
+        state: data?.state || "IDLE",
+      }));
+      list.sort((a, b) => b.readyAt - a.readyAt);
+      setDevices(list);
+      if (!selectedDeviceId && list.length > 0) {
+        setSelectedDeviceId(list[0].deviceId);
+      }
+    });
+
+    get(ref(database, "admin_config/webrtc_ice")).then((snap) => {
+      const v = snap.val();
+      if (v && typeof v === "object") {
+        setTurnUrls(v.turn_urls || "");
+        setTurnUsername(v.turn_username || "");
+        setTurnCredential(v.turn_credential || "");
+        setMeteredApiUrl(v.metered_api_url || "");
+      }
+    }).catch(() => {});
+
+    return () => {
+      unsubRemote();
+    };
+  }, [selectedDeviceId]);
+
+  const cleanupWebRtc = useCallback(() => {
+    if (heartbeatTimerRef.current) {
+      clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+    if (statsTimerRef.current) {
+      clearInterval(statsTimerRef.current);
+      statsTimerRef.current = null;
+    }
+    try {
+      if (dcRef.current) dcRef.current.close();
+    } catch {}
+    dcRef.current = null;
+    setDcOpen(false);
+
+    try {
+      if (pcRef.current) pcRef.current.close();
+    } catch {}
+    pcRef.current = null;
+
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    offerAppliedRef.current = "";
+    seenDeviceIceRef.current.clear();
+    setIsStreaming(false);
+  }, []);
+
+  const stopRemoteSession = useCallback(async () => {
+    const devId = selectedDeviceId;
+    cleanupWebRtc();
+    setSessionState("IDLE");
+    setSessionDetail("Session closed cleanly");
+    if (devId) {
+      try {
+        await update(ref(database, `remote_sessions/${devId}`), {
+          command: "STOP",
+          updated_at: Date.now(),
+        });
+      } catch {}
+    }
+  }, [selectedDeviceId, cleanupWebRtc]);
+
+  useEffect(() => {
+    return () => {
+      cleanupWebRtc();
+    };
+  }, [cleanupWebRtc]);
+
+  const resolveBrowserIceServers = useCallback(async () => {
+    const servers = [...DEFAULT_STUN_SERVERS];
+    if (turnUrls.trim()) {
+      const urls = turnUrls
+        .split(/[,\n]+/)
+        .map((u) => u.trim())
+        .filter(Boolean);
+      if (urls.length > 0) {
+        const entry = { urls };
+        if (turnUsername.trim()) entry.username = turnUsername.trim();
+        if (turnCredential.trim()) entry.credential = turnCredential.trim();
+        servers.push(entry);
+      }
+    }
+    if (meteredApiUrl.trim().startsWith("https://")) {
+      try {
+        const res = await fetch(meteredApiUrl.trim());
+        const arr = await res.json();
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (item && item.urls) servers.push(item);
+          }
+        }
+      } catch {}
+    }
+    return servers;
+  }, [turnUrls, turnUsername, turnCredential, meteredApiUrl]);
+
+  const startRemoteSession = async () => {
+    if (!selectedDeviceId) return;
+    cleanupWebRtc();
+    setSessionState("REQUESTING");
+    setSessionDetail("Sending on-demand WebRTC start request to device...");
+
+    const iceServers = await resolveBrowserIceServers();
+    const pc = new RTCPeerConnection({ iceServers });
+    pcRef.current = pc;
+
+    pc.ontrack = (event) => {
+      if (videoRef.current && event.streams && event.streams[0]) {
+        videoRef.current.srcObject = event.streams[0];
+        setIsStreaming(true);
+      }
+    };
+
+    pc.ondatachannel = (event) => {
+      const dc = event.channel;
+      dcRef.current = dc;
+      dc.onopen = () => setDcOpen(true);
+      dc.onclose = () => setDcOpen(false);
+    };
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate && selectedDeviceId) {
+        push(ref(database, `remote_sessions/${selectedDeviceId}/ice_viewer`), {
+          candidate: event.candidate.candidate,
+          sdpMid: event.candidate.sdpMid,
+          sdpMLineIndex: event.candidate.sdpMLineIndex,
+        }).catch(() => {});
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") {
+        setIsStreaming(true);
+      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+        setSessionDetail(`WebRTC ICE state: ${pc.connectionState}`);
+      }
+    };
+
+    const requestId = `req_${Date.now()}`;
+    await update(ref(database, `remote_sessions/${selectedDeviceId}`), {
+      command: "START",
+      request_id: requestId,
+      requested_at: Date.now(),
+      heartbeat_at: Date.now(),
+      offer: null,
+      answer: null,
+      ice_device: null,
+      ice_viewer: null,
+    });
+
+    heartbeatTimerRef.current = setInterval(() => {
+      if (selectedDeviceId) {
+        set(ref(database, `remote_sessions/${selectedDeviceId}/heartbeat_at`), Date.now()).catch(() => {});
+      }
+    }, 6000);
+
+    statsTimerRef.current = setInterval(async () => {
+      if (!pcRef.current) return;
+      try {
+        const stats = await pcRef.current.getStats();
+        let fps = 0;
+        let kbps = null;
+        let path = "STUN/P2P";
+        stats.forEach((report) => {
+          if (report.type === "inbound-rtp" && report.kind === "video") {
+            fps = Math.round(report.framesPerSecond || 0);
+            const now = Date.now();
+            if (prevBytesRef.current.ts > 0 && now > prevBytesRef.current.ts) {
+              const dt = (now - prevBytesRef.current.ts) / 1000;
+              kbps = Math.max(0, Math.round(((report.bytesReceived - prevBytesRef.current.bytes) * 8) / dt / 1000));
+            }
+            prevBytesRef.current = { ts: now, bytes: report.bytesReceived || 0 };
+          }
+          if (report.type === "candidate-pair" && report.state === "succeeded") {
+            const localCand = stats.get(report.localCandidateId);
+            if (localCand?.candidateType === "relay") {
+              path = "TURN Relay";
+            }
+          }
+        });
+        setStatsInfo((prev) => ({
+          fps,
+          kbps: kbps !== null ? kbps : prev.kbps,
+          path,
+        }));
+      } catch {}
+    }, 2000);
+  };
+
+  // Subscribe to signaling changes on active device
+  useEffect(() => {
+    if (!selectedDeviceId) return;
+    const sessionRef = ref(database, `remote_sessions/${selectedDeviceId}`);
+
+    const unsub = onValue(sessionRef, async (snap) => {
+      const val = snap.val();
+      if (!val) return;
+      if (val.state) setSessionState(val.state);
+      if (typeof val.detail === "string") setSessionDetail(val.detail);
+      setAccessibilityReady(Boolean(val.accessibility_ready));
+
+      const pc = pcRef.current;
+      if (!pc) return;
+
+      // Apply device SDP offer once
+      if (val.offer?.sdp && offerAppliedRef.current !== val.offer.sdp) {
+        offerAppliedRef.current = val.offer.sdp;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription({ type: val.offer.type || "offer", sdp: val.offer.sdp }));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await set(ref(database, `remote_sessions/${selectedDeviceId}/answer`), {
+            type: answer.type,
+            sdp: answer.sdp,
+          });
+        } catch (err) {
+          setSessionDetail("WebRTC SDP handshake error: " + err.message);
+        }
+      }
+
+      // Add device ICE candidates incrementally
+      if (val.ice_device && pc.remoteDescription) {
+        for (const [key, cand] of Object.entries(val.ice_device)) {
+          if (seenDeviceIceRef.current.has(key) || !cand?.candidate) continue;
+          seenDeviceIceRef.current.add(key);
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
+          } catch {}
+        }
+      }
+    });
+
+    return () => unsub();
+  }, [selectedDeviceId]);
+
+  const sendControlCommand = useCallback((payload) => {
+    const dc = dcRef.current;
+    if (!dc || dc.readyState !== "open") return false;
+    try {
+      dc.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const getNormalizedCoords = (e) => {
+    const el = videoRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const clientX = e.clientX ?? e.changedTouches?.[0]?.clientX;
+    const clientY = e.clientY ?? e.changedTouches?.[0]?.clientY;
+    if (clientX == null || clientY == null) return null;
+    const x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    return { x, y, px: clientX - rect.left, py: clientY - rect.top };
+  };
+
+  const handlePointerDown = (e) => {
+    if (!isStreaming) return;
+    const coords = getNormalizedCoords(e);
+    if (coords) {
+      pointerDownRef.current = { ...coords, ts: Date.now() };
+    }
+  };
+
+  const handlePointerUp = (e) => {
+    const start = pointerDownRef.current;
+    pointerDownRef.current = null;
+    if (!start || !isStreaming) return;
+    const end = getNormalizedCoords(e) || start;
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    const elapsed = Date.now() - start.ts;
+
+    setTapRipple({ x: end.px, y: end.py, id: Date.now() });
+    setTimeout(() => setTapRipple(null), 450);
+
+    if (dist > 0.04) {
+      sendControlCommand({
+        type: "swipe",
+        x1: Number(start.x.toFixed(4)),
+        y1: Number(start.y.toFixed(4)),
+        x2: Number(end.x.toFixed(4)),
+        y2: Number(end.y.toFixed(4)),
+        durationMs: Math.min(800, Math.max(180, elapsed)),
+      });
+    } else if (elapsed > 500) {
+      sendControlCommand({
+        type: "long_press",
+        x: Number(end.x.toFixed(4)),
+        y: Number(end.y.toFixed(4)),
+      });
+    } else {
+      sendControlCommand({
+        type: "tap",
+        x: Number(end.x.toFixed(4)),
+        y: Number(end.y.toFixed(4)),
+      });
+    }
+  };
+
+  const handleSaveIceConfig = async (e) => {
+    e.preventDefault();
+    try {
+      await set(ref(database, "admin_config/webrtc_ice"), {
+        turn_urls: turnUrls.trim(),
+        turn_username: turnUsername.trim(),
+        turn_credential: turnCredential.trim(),
+        metered_api_url: meteredApiUrl.trim(),
+        updated_at: Date.now(),
+      });
+      setIceSaveMsg("STUN/TURN relay config saved cleanly for both Dashboard & Phone.");
+      setTimeout(() => {
+        setIceSaveMsg("");
+        setIceModalOpen(false);
+      }, 900);
+    } catch (err) {
+      setIceSaveMsg("Failed to save ICE config: " + err.message);
+    }
+  };
+
+  const activeDevice = devices.find((d) => d.deviceId === selectedDeviceId);
+
+  return (
+    <DashboardLayout
+      title="Remote Live (WebRTC)"
+      subtitle="Low-latency cross-network P2P screen view & Accessibility remote control (On-Demand Zero Idle)"
+    >
+      <div className="p-3 sm:p-6 space-y-4">
+        {/* Top Controls Card */}
+        <div className="p-3.5 sm:p-4 rounded-2xl bg-[#111b21] border border-[#222d34] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 bg-[#202c33] border border-[#2a3942] rounded-xl px-3 py-1.5">
+              <Smartphone className="w-4 h-4 text-emerald-400" />
+              <select
+                value={selectedDeviceId}
+                onChange={(e) => {
+                  cleanupWebRtc();
+                  setSelectedDeviceId(e.target.value);
+                }}
+                className="bg-transparent text-xs font-medium text-white focus:outline-none"
+              >
+                {devices.length === 0 ? (
+                  <option value="" className="bg-[#111b21]">
+                    Waiting for online device...
+                  </option>
+                ) : (
+                  devices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId} className="bg-[#111b21]">
+                      {d.deviceModel} ({d.deviceId.slice(0, 8)}...)
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-mono border flex items-center gap-1.5 ${
+                isStreaming
+                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                  : sessionState === "PERMISSION_DENIED"
+                  ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
+                  : "bg-[#202c33] text-cyan-300 border-[#2a3942]"
+              }`}
+            >
+              <Radio className={`w-3 h-3 ${isStreaming ? "animate-pulse" : ""}`} />
+              <span>{sessionState}</span>
+            </span>
+
+            {isStreaming && (
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono bg-[#0c1317] border border-[#222d34] text-slate-300">
+                {statsInfo.fps} fps • {statsInfo.kbps} kbps • {statsInfo.path}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setIceModalOpen(true)}
+              className="px-3 py-2 text-xs font-medium rounded-xl bg-[#202c33] hover:bg-[#2a3942] border border-[#2a3942] text-slate-200 flex items-center gap-1.5 transition"
+            >
+              <Settings className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Free STUN / TURN</span>
+            </button>
+
+            {!isStreaming ? (
+              <button
+                onClick={startRemoteSession}
+                disabled={!selectedDeviceId}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 flex items-center gap-1.5 transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Start Live Session</span>
+              </button>
+            ) : (
+              <button
+                onClick={stopRemoteSession}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 flex items-center gap-1.5 transition"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Stop Stream</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Status Info / OS Consent Notice */}
+        <div className="px-3.5 py-2.5 rounded-xl bg-[#111b21] border border-[#222d34] flex flex-wrap items-center justify-between gap-2 text-xs text-[#8696a0]">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              {sessionDetail ||
+                "Uses Google Free STUN (+ optional free Metered/TURN relay) over Firebase RTDB signaling across separate networks."}
+            </span>
+          </div>
+          {activeDevice && (
+            <span className="font-mono text-[11px] text-slate-400">
+              Last seen: {activeDevice.readyAt ? formatTimeAgo(activeDevice.readyAt) : "—"} •{" "}
+              {accessibilityReady ? "Touch Control Ready" : "Enable Accessibility on Phone for Touch"}
+            </span>
+          )}
+        </div>
+
+        {/* Interactive Phone Screen Stage + Hardware Navigation Bar */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-8 rounded-2xl bg-[#0b141a] border border-[#222d34] p-3 sm:p-5 flex flex-col items-center justify-center min-h-[420px]">
+            <div className="relative inline-flex items-center justify-center rounded-2xl overflow-hidden border border-[#2a3942] bg-black shadow-2xl max-h-[72dvh]">
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                onPointerDown={handlePointerDown}
+                onPointerUp={handlePointerUp}
+                className={`max-h-[70dvh] w-auto object-contain select-none ${
+                  isStreaming ? "cursor-crosshair" : "hidden"
+                }`}
+              />
+              {tapRipple && (
+                <span
+                  key={tapRipple.id}
+                  style={{ left: tapRipple.px - 14, top: tapRipple.py - 14 }}
+                  className="pointer-events-none absolute w-7 h-7 rounded-full border-2 border-emerald-400 bg-emerald-400/25 animate-ping"
+                />
+              )}
+
+              {!isStreaming && (
+                <div className="p-8 sm:p-12 text-center space-y-3 max-w-md">
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-[#111b21] border border-[#222d34] flex items-center justify-center text-cyan-400">
+                    <Cast className="w-7 h-7" />
+                  </div>
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    Remote Live Screen Standby (0% CPU Idle)
+                  </h3>
+                  <p className="text-xs text-[#8696a0] leading-relaxed">
+                    Click <strong className="text-emerald-300">Start Live Session</strong> to wake the
+                    device&apos;s hardware WebRTC encoder on demand. Approve the system{" "}
+                    <em>Screen Capture</em> consent prompt once on the phone to begin streaming.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Panel: Touch Gestures & System Navigation Controls */}
+          <div className="lg:col-span-4 rounded-2xl bg-[#111b21] border border-[#222d34] p-4 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#222d34] pb-2.5">
+              <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                Remote Controls
+              </h4>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded font-mono ${
+                  dcOpen
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-[#202c33] text-[#8696a0]"
+                }`}
+              >
+                {dcOpen ? "DataChannel Open" : "Waiting Channel"}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => sendControlCommand({ type: "action", action: "back" })}
+                disabled={!dcOpen}
+                className="p-3 rounded-xl bg-[#202c33] hover:bg-[#2a3942] disabled:opacity-40 border border-[#2a3942] text-xs font-medium text-white flex items-center justify-center gap-2 transition"
+              >
+                <ArrowLeft className="w-4 h-4 text-cyan-400" />
+                <span>Back</span>
+              </button>
+              <button
+                onClick={() => sendControlCommand({ type: "action", action: "home" })}
+                disabled={!dcOpen}
+                className="p-3 rounded-xl bg-[#202c33] hover:bg-[#2a3942] disabled:opacity-40 border border-[#2a3942] text-xs font-medium text-white flex items-center justify-center gap-2 transition"
+              >
+                <Home className="w-4 h-4 text-emerald-400" />
+                <span>Home</span>
+              </button>
+              <button
+                onClick={() => sendControlCommand({ type: "action", action: "recents" })}
+                disabled={!dcOpen}
+                className="p-3 rounded-xl bg-[#202c33] hover:bg-[#2a3942] disabled:opacity-40 border border-[#2a3942] text-xs font-medium text-white flex items-center justify-center gap-2 transition"
+              >
+                <LayoutGrid className="w-4 h-4 text-purple-400" />
+                <span>Recents</span>
+              </button>
+              <button
+                onClick={() => sendControlCommand({ type: "action", action: "notifications" })}
+                disabled={!dcOpen}
+                className="p-3 rounded-xl bg-[#202c33] hover:bg-[#2a3942] disabled:opacity-40 border border-[#2a3942] text-xs font-medium text-white flex items-center justify-center gap-2 transition"
+              >
+                <Bell className="w-4 h-4 text-amber-400" />
+                <span>Shade</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() =>
+                  sendControlCommand({ type: "swipe", x1: 0.5, y1: 0.7, x2: 0.5, y2: 0.28, durationMs: 320 })
+                }
+                disabled={!dcOpen}
+                className="p-2.5 rounded-xl bg-[#0c1317] hover:bg-[#202c33] disabled:opacity-40 border border-[#222d34] text-xs text-slate-200 flex items-center justify-center gap-1.5 transition"
+              >
+                <ArrowDown className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Scroll Down</span>
+              </button>
+              <button
+                onClick={() =>
+                  sendControlCommand({ type: "swipe", x1: 0.5, y1: 0.3, x2: 0.5, y2: 0.72, durationMs: 320 })
+                }
+                disabled={!dcOpen}
+                className="p-2.5 rounded-xl bg-[#0c1317] hover:bg-[#202c33] disabled:opacity-40 border border-[#222d34] text-xs text-slate-200 flex items-center justify-center gap-1.5 transition"
+              >
+                <ArrowUp className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Scroll Up</span>
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#0c1317] border border-[#222d34] text-[11px] text-[#8696a0] space-y-1">
+              <p className="font-semibold text-slate-200">How Gesture Control Works:</p>
+              <p>• Click/Tap anywhere on the live phone video to tap on screen.</p>
+              <p>• Click and drag smoothly to swipe or scroll lists.</p>
+              <p>• Hold 0.5s+ for long press.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Free STUN / Optional Free TURN Config Modal */}
+      {iceModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#111b21] border border-[#2a3942] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Wifi className="w-4 h-4 text-cyan-400" />
+                <span>Cross-Network ICE (Free STUN + Optional TURN)</span>
+              </h3>
+              <button onClick={() => setIceModalOpen(false)} className="text-[#8696a0] hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#8696a0] leading-relaxed">
+              Free public Google STUN servers work automatically. For strict mobile 4G/5G carrier networks,
+              you can optionally paste a free <span className="text-cyan-300">Metered.ca OpenRelay</span> API
+              URL or custom TURN server below (synced automatically to your phone).
+            </p>
+
+            <form onSubmit={handleSaveIceConfig} className="space-y-3 text-xs">
+              <div>
+                <label className="text-[#8696a0] block mb-1">Optional Free Metered TURN API URL</label>
+                <input
+                  type="url"
+                  value={meteredApiUrl}
+                  onChange={(e) => setMeteredApiUrl(e.target.value)}
+                  placeholder="https://yourapp.metered.live/api/v1/turn/credentials?apiKey=..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#202c33] border border-[#2a3942] text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-[#8696a0] block mb-1">Custom TURN URLs (comma-separated)</label>
+                <input
+                  type="text"
+                  value={turnUrls}
+                  onChange={(e) => setTurnUrls(e.target.value)}
+                  placeholder="turn:global.relay.metered.ca:80, turn:global.relay.metered.ca:443?transport=tcp"
+                  className="w-full px-3 py-2 rounded-xl bg-[#202c33] border border-[#2a3942] text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[#8696a0] block mb-1">TURN Username</label>
+                  <input
+                    type="text"
+                    value={turnUsername}
+                    onChange={(e) => setTurnUsername(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#202c33] border border-[#2a3942] text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[#8696a0] block mb-1">TURN Credential</label>
+                  <input
+                    type="password"
+                    value={turnCredential}
+                    onChange={(e) => setTurnCredential(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#202c33] border border-[#2a3942] text-white"
+                  />
+                </div>
+              </div>
+
+              {iceSaveMsg && (
+                <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center gap-1.5">
+                  {iceSaveMsg.startsWith("Failed") ? (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>{iceSaveMsg}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIceModalOpen(false)}
+                  className="px-3 py-2 rounded-xl bg-[#202c33] text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold"
+                >
+                  Save ICE Config
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

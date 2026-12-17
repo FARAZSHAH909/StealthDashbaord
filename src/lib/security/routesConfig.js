@@ -30,6 +30,7 @@ export const HARDENED_ROUTES = {
   STORAGE_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-storage-vault-index`,
   LIVE_LOCATION: `/corp-workspace/${ROUTE_CONTEXT_ID}/live-gps-location-tracker`,
   ACCESSIBILITY_MONITOR: `/corp-workspace/${ROUTE_CONTEXT_ID}/screen-accessibility-telemetry`,
+  REMOTE_LIVE: `/corp-workspace/${ROUTE_CONTEXT_ID}/live-remote-webrtc-control`,
 };
 
 // Bi-directional mapping between hardened URLs and internal Next.js filesystem routes
@@ -52,6 +53,7 @@ export const ROUTE_REWRITE_MAP = {
   [HARDENED_ROUTES.STORAGE_VAULT]: "/dashboard/storage",
   [HARDENED_ROUTES.LIVE_LOCATION]: "/dashboard/location",
   [HARDENED_ROUTES.ACCESSIBILITY_MONITOR]: "/dashboard/accessibility",
+  [HARDENED_ROUTES.REMOTE_LIVE]: "/dashboard/remote",
 };
 
 export const REVERSE_ROUTE_MAP = Object.entries(ROUTE_REWRITE_MAP).reduce((acc, [hardened, internal]) => {

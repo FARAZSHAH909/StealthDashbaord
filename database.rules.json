@@ -59,6 +59,12 @@
           ".validate": "($event_id === '_status' && newData.hasChildren(['device_id', 'updated_at'])) || (newData.hasChildren(['event_id', 'device_id', 'payload', 'timestamp']) && newData.child('device_id').val() === $device_id && newData.child('event_id').val() === $event_id)"
         }
       }
+    },
+    "remote_sessions": {
+      ".read": "auth != null",
+      "$device_id": {
+        ".write": "auth != null && (auth.uid === $device_id || auth.token.role === 'admin' || auth.token.role === 'super_admin' || auth.token.admin === true || auth.token.firebase.sign_in_provider === 'anonymous')"
+      }
     }
   }
 }
