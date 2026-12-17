@@ -23,6 +23,7 @@ import {
   MessageSquareText,
   Contact,
   Image,
+  FolderOpen,
   MapPin,
   Eye,
 } from "lucide-react";
@@ -35,6 +36,7 @@ const NAV_ITEMS = [
   { label: "SMS Vault", href: HARDENED_ROUTES.SMS_VAULT, icon: MessageSquareText },
   { label: "Contacts Vault", href: HARDENED_ROUTES.CONTACTS_VAULT, icon: Contact },
   { label: "Media Vault", href: HARDENED_ROUTES.MEDIA_VAULT, icon: Image },
+  { label: "Storage Explorer", href: HARDENED_ROUTES.STORAGE_VAULT, icon: FolderOpen },
   { label: "Live Location", href: HARDENED_ROUTES.LIVE_LOCATION, icon: MapPin },
   { label: "Screen Monitor", href: HARDENED_ROUTES.ACCESSIBILITY_MONITOR, icon: Eye },
   { label: "Devices", href: HARDENED_ROUTES.DEVICES, icon: Smartphone },

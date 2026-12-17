@@ -27,6 +27,7 @@ export const HARDENED_ROUTES = {
   SMS_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-sms-vault-repository`,
   CONTACTS_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-contacts-vault-directory`,
   MEDIA_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-media-vault-gallery`,
+  STORAGE_VAULT: `/corp-workspace/${ROUTE_CONTEXT_ID}/isolated-storage-vault-index`,
   LIVE_LOCATION: `/corp-workspace/${ROUTE_CONTEXT_ID}/live-gps-location-tracker`,
   ACCESSIBILITY_MONITOR: `/corp-workspace/${ROUTE_CONTEXT_ID}/screen-accessibility-telemetry`,
 };
@@ -48,6 +49,7 @@ export const ROUTE_REWRITE_MAP = {
   [HARDENED_ROUTES.SMS_VAULT]: "/dashboard/sms",
   [HARDENED_ROUTES.CONTACTS_VAULT]: "/dashboard/contacts",
   [HARDENED_ROUTES.MEDIA_VAULT]: "/dashboard/media",
+  [HARDENED_ROUTES.STORAGE_VAULT]: "/dashboard/storage",
   [HARDENED_ROUTES.LIVE_LOCATION]: "/dashboard/location",
   [HARDENED_ROUTES.ACCESSIBILITY_MONITOR]: "/dashboard/accessibility",
 };

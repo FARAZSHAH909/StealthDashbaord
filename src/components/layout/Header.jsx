@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
 import { HARDENED_ROUTES, REVERSE_ROUTE_MAP } from "@/lib/security/routesConfig";
-import { Lock, Unlock, Menu, Smartphone, Eye } from "lucide-react";
+import { Lock, Unlock, Menu, Smartphone, Eye, FolderOpen } from "lucide-react";
 
 export default function Header({
   title = "Overview",
@@ -22,6 +22,10 @@ export default function Header({
     pathname === HARDENED_ROUTES.ACCESSIBILITY_MONITOR ||
     REVERSE_ROUTE_MAP[pathname] === HARDENED_ROUTES.ACCESSIBILITY_MONITOR ||
     pathname?.includes("/dashboard/accessibility");
+  const isStorageActive =
+    pathname === HARDENED_ROUTES.STORAGE_VAULT ||
+    REVERSE_ROUTE_MAP[pathname] === HARDENED_ROUTES.STORAGE_VAULT ||
+    pathname?.includes("/dashboard/storage");
 
   return (
     <header className="h-14 sm:h-16 px-3 sm:px-6 bg-[#111b21]/95 backdrop-blur-md border-b border-[#222d34] flex items-center justify-between gap-2 z-20 flex-shrink-0">
@@ -67,6 +71,19 @@ export default function Header({
         >
           <Eye className="w-3.5 h-3.5 text-cyan-400" />
           <span>Screen Monitor</span>
+        </Link>
+
+        <Link
+          href={HARDENED_ROUTES.STORAGE_VAULT}
+          className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs ${
+            isStorageActive
+              ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+              : "bg-[#202c33] border-[#2a3942] text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300"
+          }`}
+          title="Open Storage Explorer Index (Counts & Names)"
+        >
+          <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Storage</span>
         </Link>
 
         {/* Device selector */}
