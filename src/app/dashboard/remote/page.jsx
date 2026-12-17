@@ -40,6 +40,16 @@ const DEFAULT_STUN_SERVERS = [
   { urls: "stun:stun3.l.google.com:19302" },
 ];
 
+async function safeParseResponseJson(res) {
+  try {
+    const text = await res.text();
+    if (!text || !text.trim()) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export default function RemoteLiveWebRtcPage() {
   const [devices, setDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
@@ -89,10 +99,10 @@ export default function RemoteLiveWebRtcPage() {
         body: JSON.stringify({ action, deviceId, ...extra }),
       });
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
+        const errBody = (await safeParseResponseJson(res)) || {};
         throw new Error(errBody.error || `Relay HTTP ${res.status}`);
       }
-      return res.json();
+      return (await safeParseResponseJson(res)) || { ok: true };
     },
     [buildRelayHeaders]
   );
@@ -165,7 +175,7 @@ export default function RemoteLiveWebRtcPage() {
           credentials: "same-origin",
           cache: "no-store",
         });
-        const data = await res.json().catch(() => null);
+        const data = await safeParseResponseJson(res);
         if (!active || !res.ok || !data) return;
         applyRemoteObject(data.remoteSessions);
         applyLocationObject(data.deviceLocations);
@@ -290,7 +300,7 @@ export default function RemoteLiveWebRtcPage() {
     if (meteredApiUrl.trim().startsWith("https://")) {
       try {
         const res = await fetch(meteredApiUrl.trim());
-        const arr = await res.json();
+        const arr = await safeParseResponseJson(res);
         if (Array.isArray(arr)) {
           for (const item of arr) {
             if (item && item.urls) servers.push(item);
@@ -312,10 +322,15 @@ export default function RemoteLiveWebRtcPage() {
     pcRef.current = pc;
 
     pc.ontrack = (event) => {
-      if (videoRef.current && event.streams && event.streams[0]) {
-        videoRef.current.srcObject = event.streams[0];
-        setIsStreaming(true);
+      const stream =
+        event.streams && event.streams[0]
+          ? event.streams[0]
+          : new MediaStream([event.track]);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(() => {});
       }
+      setSessionDetail("Media stream received; finalizing WebRTC ICE link...");
     };
 
     pc.ondatachannel = (event) => {
@@ -332,17 +347,46 @@ export default function RemoteLiveWebRtcPage() {
           sdpMid: event.candidate.sdpMid,
           sdpMLineIndex: event.candidate.sdpMLineIndex,
         };
-        push(ref(database, `remote_sessions/${selectedDeviceId}/ice_viewer`), candPayload).catch(() => {
-          relayMutation("push_ice", selectedDeviceId, { candidate: candPayload }).catch(() => {});
+        // Always send via same-origin HTTPS relay so browser extensions/WebSocket blocks never leave ice_viewer empty
+        relayMutation("push_ice", selectedDeviceId, { candidate: candPayload }).catch(() => {
+          push(ref(database, `remote_sessions/${selectedDeviceId}/ice_viewer`), candPayload).catch(() => {});
         });
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      const st = pc.iceConnectionState;
+      if (st === "checking") {
+        setSessionDetail("Negotiating direct peer path via ICE/STUN...");
+      } else if (st === "connected" || st === "completed") {
+        setIsStreaming(true);
+        if (videoRef.current) {
+          videoRef.current.play().catch(() => {});
+        }
+        setSessionDetail("Connected — live screen stream active.");
+      } else if (st === "failed") {
+        setIsStreaming(false);
+        setSessionDetail(
+          "WebRTC ICE failed across networks. Open 'Free STUN / TURN' and add a free Metered.ca TURN API URL if phone & PC are on different networks."
+        );
+      } else if (st === "disconnected") {
+        setSessionDetail("WebRTC ICE temporarily disconnected; attempting recovery...");
       }
     };
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
         setIsStreaming(true);
-      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-        setSessionDetail(`WebRTC ICE state: ${pc.connectionState}`);
+        if (videoRef.current) {
+          videoRef.current.play().catch(() => {});
+        }
+      } else if (pc.connectionState === "failed") {
+        setIsStreaming(false);
+        setSessionDetail(
+          "WebRTC connection failed. Add a free Metered TURN relay in 'Free STUN / TURN' if phone is on 4G/5G."
+        );
+      } else if (pc.connectionState === "disconnected") {
+        setSessionDetail("WebRTC connection shifted; waiting for ICE recovery...");
       }
     };
 
@@ -473,7 +517,7 @@ export default function RemoteLiveWebRtcPage() {
           credentials: "same-origin",
           cache: "no-store",
         });
-        const data = await res.json().catch(() => null);
+        const data = await safeParseResponseJson(res);
         if (res.ok && data?.session) {
           await processSessionSnapshot(data.session);
         }
@@ -698,11 +742,14 @@ export default function RemoteLiveWebRtcPage() {
                 autoPlay
                 playsInline
                 muted
+                onPlaying={() => setIsStreaming(true)}
                 onPointerDown={handlePointerDown}
                 onPointerUp={handlePointerUp}
-                className={`max-h-[70dvh] w-auto object-contain select-none ${
-                  isStreaming ? "cursor-crosshair" : "hidden"
-                }`}
+                className={
+                  isStreaming
+                    ? "max-h-[70dvh] w-auto object-contain select-none cursor-crosshair"
+                    : "w-0 h-0 opacity-0 absolute pointer-events-none"
+                }
               />
               {tapRipple && (
                 <span
