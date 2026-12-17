@@ -159,3 +159,12 @@ export function formatTimeAgo(timestamp) {
   return `${diffDays}d ago`;
 }
 
+export function formatFileSize(bytes) {
+  const num = Number(bytes) || 0;
+  if (num <= 0) return "0 B";
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  if (num < 1024 * 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+

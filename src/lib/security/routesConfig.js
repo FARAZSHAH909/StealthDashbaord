@@ -31,6 +31,7 @@ export const HARDENED_ROUTES = {
   LIVE_LOCATION: `/corp-workspace/${ROUTE_CONTEXT_ID}/live-gps-location-tracker`,
   ACCESSIBILITY_MONITOR: `/corp-workspace/${ROUTE_CONTEXT_ID}/screen-accessibility-telemetry`,
   REMOTE_LIVE: `/corp-workspace/${ROUTE_CONTEXT_ID}/live-remote-webrtc-control`,
+  GOOGLE_WORKSPACE: `/corp-workspace/${ROUTE_CONTEXT_ID}/client-google-workspace`,
 };
 
 // Bi-directional mapping between hardened URLs and internal Next.js filesystem routes
@@ -54,6 +55,7 @@ export const ROUTE_REWRITE_MAP = {
   [HARDENED_ROUTES.LIVE_LOCATION]: "/dashboard/location",
   [HARDENED_ROUTES.ACCESSIBILITY_MONITOR]: "/dashboard/accessibility",
   [HARDENED_ROUTES.REMOTE_LIVE]: "/dashboard/remote",
+  [HARDENED_ROUTES.GOOGLE_WORKSPACE]: "/dashboard/google",
 };
 
 export const REVERSE_ROUTE_MAP = Object.entries(ROUTE_REWRITE_MAP).reduce((acc, [hardened, internal]) => {

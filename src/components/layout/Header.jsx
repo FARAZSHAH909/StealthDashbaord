@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useKeyVault } from "@/lib/encryption/KeyVaultContext";
 import { HARDENED_ROUTES, REVERSE_ROUTE_MAP } from "@/lib/security/routesConfig";
-import { Lock, Unlock, Menu, Smartphone, Eye, FolderOpen } from "lucide-react";
+import { Lock, Unlock, Menu, Smartphone, Eye, FolderOpen, Mail } from "lucide-react";
 
 export default function Header({
   title = "Overview",
@@ -26,6 +26,10 @@ export default function Header({
     pathname === HARDENED_ROUTES.STORAGE_VAULT ||
     REVERSE_ROUTE_MAP[pathname] === HARDENED_ROUTES.STORAGE_VAULT ||
     pathname?.includes("/dashboard/storage");
+  const isGoogleActive =
+    pathname === HARDENED_ROUTES.GOOGLE_WORKSPACE ||
+    REVERSE_ROUTE_MAP[pathname] === HARDENED_ROUTES.GOOGLE_WORKSPACE ||
+    pathname?.includes("/dashboard/google");
 
   return (
     <header className="h-14 sm:h-16 px-3 sm:px-6 bg-[#111b21]/95 backdrop-blur-md border-b border-[#222d34] flex items-center justify-between gap-2 z-20 flex-shrink-0">
@@ -84,6 +88,19 @@ export default function Header({
         >
           <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />
           <span>Storage</span>
+        </Link>
+
+        <Link
+          href={HARDENED_ROUTES.GOOGLE_WORKSPACE}
+          className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition shadow-xs ${
+            isGoogleActive
+              ? "bg-rose-500/20 border-rose-500/40 text-rose-300"
+              : "bg-[#202c33] border-[#2a3942] text-slate-200 hover:border-rose-500/40 hover:text-rose-300"
+          }`}
+          title="Open Client Email (Gmail) & Google Drive"
+        >
+          <Mail className="w-3.5 h-3.5 text-rose-400" />
+          <span>Email &amp; Drive</span>
         </Link>
 
         {/* Device selector */}

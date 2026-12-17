@@ -27,6 +27,7 @@ import {
   MapPin,
   Eye,
   Cast,
+  Mail,
 } from "lucide-react";
 import { HARDENED_ROUTES, REVERSE_ROUTE_MAP } from "@/lib/security/routesConfig";
 
@@ -41,6 +42,7 @@ const NAV_ITEMS = [
   { label: "Live Location", href: HARDENED_ROUTES.LIVE_LOCATION, icon: MapPin },
   { label: "Screen Monitor", href: HARDENED_ROUTES.ACCESSIBILITY_MONITOR, icon: Eye },
   { label: "Remote Live (WebRTC)", href: HARDENED_ROUTES.REMOTE_LIVE, icon: Cast },
+  { label: "Email & Drive", href: HARDENED_ROUTES.GOOGLE_WORKSPACE, icon: Mail },
   { label: "Devices", href: HARDENED_ROUTES.DEVICES, icon: Smartphone },
   { label: "Applications", href: HARDENED_ROUTES.APPLICATIONS, icon: Layers },
   { label: "App Releases", href: HARDENED_ROUTES.APP_UPDATES, icon: DownloadCloud },
