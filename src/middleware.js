@@ -73,8 +73,8 @@ setInterval(() => {
 function applySecurityHeaders(response, isProtectedAdminRoute = false) {
   const isProd = process.env.NODE_ENV === "production";
   const scriptPolicy = isProd
-    ? "'self' 'unsafe-inline'"
-    : "'self' 'unsafe-eval' 'unsafe-inline'";
+    ? "'self' 'unsafe-inline' https://*.firebaseio.com https://*.firebasedatabase.app"
+    : "'self' 'unsafe-eval' 'unsafe-inline' https://*.firebaseio.com https://*.firebasedatabase.app";
 
   const csp = `
     default-src 'self';
@@ -82,7 +82,7 @@ function applySecurityHeaders(response, isProtectedAdminRoute = false) {
     style-src 'self' 'unsafe-inline';
     img-src 'self' blob: data: https://*.googleusercontent.com https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com;
     font-src 'self';
-    connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com;
+    connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com;
     object-src 'none';
     base-uri 'self';
     form-action 'self';
