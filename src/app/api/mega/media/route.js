@@ -12,6 +12,7 @@ export const GET = secureApiHandler({
     const page = Number(params?.get("page") || 1);
     const limit = Number(params?.get("limit") || 10);
     const category = params?.get("category") || "all";
+    const storageApp = params?.get("storageApp") || "all";
     const search = params?.get("search") || "";
     const forceRefresh = params?.get("refresh") === "1";
 
@@ -23,6 +24,7 @@ export const GET = secureApiHandler({
         page,
         limit,
         category,
+        storageApp,
         search,
         forceRefresh,
         firebaseIdToken: idToken,

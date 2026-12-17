@@ -34,11 +34,13 @@ function formatBytes(bytes) {
 }
 
 export default function MegaMediaVaultPage() {
-  const [category, setCategory] = useState("all"); // 'all' | 'photos' | 'videos' | 'audios' | 'documents'
+  const [category, setCategory] = useState("all"); // 'all' | 'storage' | 'photos' | 'videos' | 'audios' | 'documents'
+  const [storageApp, setStorageApp] = useState("all");
+  const [storageApps, setStorageApps] = useState([]);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [items, setItems] = useState([]);
-  const [counts, setCounts] = useState({ all: 0, photos: 0, videos: 0, audios: 0, documents: 0 });
+  const [counts, setCounts] = useState({ all: 0, photos: 0, videos: 0, audios: 0, documents: 0, storage: 0 });
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -80,6 +82,7 @@ export default function MegaMediaVaultPage() {
           page: String(targetPage),
           limit: String(PAGE_LIMIT),
           category,
+          storageApp,
           search: debouncedSearch,
         });
         if (refresh) params.set("refresh", "1");
@@ -96,7 +99,8 @@ export default function MegaMediaVaultPage() {
 
         setConfigured(data.configured !== false);
         setAccount(data.account || null);
-        setCounts(data.counts || { all: 0, photos: 0, videos: 0, audios: 0, documents: 0 });
+        setCounts(data.counts || { all: 0, photos: 0, videos: 0, audios: 0, documents: 0, storage: 0 });
+        setStorageApps(Array.isArray(data.storageApps) ? data.storageApps : []);
         setTotal(Number(data.total) || 0);
         setHasMore(Boolean(data.hasMore));
         setPage(targetPage);
@@ -120,7 +124,7 @@ export default function MegaMediaVaultPage() {
         setLoadingMore(false);
       }
     },
-    [category, debouncedSearch]
+    [category, storageApp, debouncedSearch]
   );
 
   // Reset to page 1 cleanly whenever category or search changes
@@ -191,6 +195,7 @@ export default function MegaMediaVaultPage() {
 
   const tabs = [
     { id: "all", label: "All Files", count: counts.all, icon: Layers },
+    { id: "storage", label: "Storage Folder", count: counts.storage || 0, icon: FolderOpen },
     { id: "photos", label: "Photos", count: counts.photos, icon: ImageIcon },
     { id: "videos", label: "Videos", count: counts.videos, icon: Video },
     { id: "audios", label: "Audios", count: counts.audios, icon: Music },
@@ -289,7 +294,10 @@ export default function MegaMediaVaultPage() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setCategory(tab.id)}
+                  onClick={() => {
+                    setCategory(tab.id);
+                    if (tab.id !== "storage") setStorageApp("all");
+                  }}
                   className={`px-3 py-1.5 text-xs font-medium rounded-xl flex items-center gap-1.5 whitespace-nowrap transition flex-shrink-0 ${
                     active
                       ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
@@ -317,6 +325,41 @@ export default function MegaMediaVaultPage() {
             />
           </div>
         </div>
+
+        {/* Dedicated Storage Folder App Filter Bar */}
+        {category === "storage" && (
+          <div className="p-3 rounded-2xl bg-[#111b21] border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs text-emerald-300 font-semibold">
+              <FolderOpen className="w-4 h-4 shrink-0" />
+              <span>MEGA Storage Folder (File Explorer — Gradual Batches)</span>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => setStorageApp("all")}
+                className={`px-2.5 py-1 text-[11px] font-medium rounded-lg whitespace-nowrap transition ${
+                  storageApp === "all"
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                    : "bg-[#202c33] text-slate-300 hover:text-white"
+                }`}
+              >
+                All Storage Folders
+              </button>
+              {storageApps.map((appLabel) => (
+                <button
+                  key={appLabel}
+                  onClick={() => setStorageApp(appLabel)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-lg whitespace-nowrap transition ${
+                    storageApp === appLabel
+                      ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                      : "bg-[#202c33] text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {appLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-rose-200">
@@ -403,9 +446,16 @@ export default function MegaMediaVaultPage() {
                         <h4 className="text-[11px] sm:text-xs font-semibold text-white truncate" title={item.name}>
                           {item.name}
                         </h4>
-                        <p className="text-[10px] sm:text-[11px] text-[#8696a0] truncate">
-                          {formatTimeAgo(item.timestamp)}
-                        </p>
+                        <div className="flex items-center justify-between gap-1.5 mt-0.5">
+                          <p className="text-[10px] sm:text-[11px] text-[#8696a0] truncate">
+                            {formatTimeAgo(item.timestamp)}
+                          </p>
+                          {item.isStorage && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 truncate max-w-[110px]">
+                              Storage · {item.storageApp || "Files"}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="pt-1.5 sm:pt-2 border-t border-[#222d34] flex items-center justify-between gap-1.5">

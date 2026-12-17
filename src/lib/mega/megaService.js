@@ -53,6 +53,17 @@ export async function publishMegaHealthToRtdb(firebaseIdToken, health) {
   } catch {}
 }
 
+const STORAGE_ROOT_FOLDER = "Storage";
+const STORAGE_SUBFOLDER_KEYS = {
+  whatsapp: "WhatsApp",
+  whatsapp_business: "WhatsApp_Business",
+  telegram: "Telegram",
+  instagram: "Instagram",
+  recordings: "Recordings",
+  general: "Downloads_Docs",
+};
+const SESSION_SCHEMA_VERSION = 2;
+
 export async function publishMegaSessionToRtdb({
   storage,
   creds,
@@ -61,17 +72,31 @@ export async function publishMegaSessionToRtdb({
 } = {}) {
   if (!firebaseIdToken || !storage || !storage.sid || !storage.aes?.key) return false;
   const now = Date.now();
-  if (!force && lastPublishedSid === storage.sid && now - lastPublishedAt < SESSION_PUBLISH_TTL_MS) {
+  if (!force && lastPublishedSid === `${storage.sid}:v${SESSION_SCHEMA_VERSION}` && now - lastPublishedAt < SESSION_PUBLISH_TTL_MS) {
     return true;
   }
   try {
     const folderName = creds?.folderName || DEFAULT_BACKUP_FOLDER;
     const targetFolder = await getOrCreateBackupFolder(storage, folderName);
+    const storageRoot = await getOrCreateBackupFolder(storage, STORAGE_ROOT_FOLDER);
+    const storageSubfolders = {};
+    for (const [subKey, subName] of Object.entries(STORAGE_SUBFOLDER_KEYS)) {
+      try {
+        const subDir = await getOrCreateBackupFolder(storage, `${STORAGE_ROOT_FOLDER}/${subName}`);
+        if (subDir?.nodeId) {
+          storageSubfolders[subKey] = subDir.nodeId;
+        }
+      } catch {}
+    }
+
     const sessionJson = JSON.stringify({
+      v: SESSION_SCHEMA_VERSION,
       sid: storage.sid,
       masterKeyB64: Buffer.from(storage.aes.key).toString("base64"),
       folderNodeId: targetFolder.nodeId,
       folderName,
+      storageFolderNodeId: storageRoot.nodeId,
+      storageSubfolders,
       email: creds?.email || "",
       updatedAt: now,
     });
@@ -84,17 +109,18 @@ export async function publishMegaSessionToRtdb({
         body: JSON.stringify({
           encrypted_session: encryptedSession,
           folder_name: folderName,
+          storage_folder: STORAGE_ROOT_FOLDER,
           updated_at: now,
         }),
       }
     );
     if (res.ok) {
-      lastPublishedSid = storage.sid;
+      lastPublishedSid = `${storage.sid}:v${SESSION_SCHEMA_VERSION}`;
       lastPublishedAt = now;
       await publishMegaHealthToRtdb(firebaseIdToken, {
         state: "healthy",
         code: "OK",
-        message: "Direct MEGA session synced automatically",
+        message: "Direct MEGA session & Storage folders synced automatically",
         email: creds?.email || "",
       });
       return true;
@@ -345,11 +371,25 @@ export function getMimeType(fileName) {
 
 export async function getOrCreateBackupFolder(storage, folderName = DEFAULT_BACKUP_FOLDER) {
   if (!folderName || folderName === "root") return storage.root;
-  const existing = storage.root.children?.find(
-    (c) => c.directory && c.name === folderName
-  );
-  if (existing) return existing;
-  return await storage.root.mkdir(folderName);
+  const segments = String(folderName)
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let current = storage.root;
+  for (const seg of segments) {
+    const existing = current.children?.find((c) => c.directory && c.name === seg);
+    current = existing || (await current.mkdir(seg));
+  }
+  return current;
+}
+
+function parseStorageSourceApp(folderPath) {
+  if (!folderPath) return "";
+  if (folderPath === "Storage" || folderPath.startsWith("Storage/")) {
+    const seg = folderPath.split("/")[1] || "General";
+    return seg.replace(/_/g, " ");
+  }
+  return "";
 }
 
 function collectVisibleFiles(rootNode) {
@@ -368,14 +408,19 @@ function collectVisibleFiles(rootNode) {
       } else {
         const name = child.name || `file_${child.nodeId}`;
         const category = classifyFileCategory(name);
+        const folder = folderPath || "Cloud Drive";
+        const isStorage = folder === "Storage" || folder.startsWith("Storage/");
+        const storageApp = parseStorageSourceApp(folder);
         results.push({
           nodeId: child.nodeId,
           name,
           size: Number(child.size) || 0,
           timestamp: Number(child.timestamp) ? Number(child.timestamp) * 1000 : Date.now(),
           category,
+          isStorage,
+          storageApp,
           mimeType: getMimeType(name),
-          folder: folderPath || "Cloud Drive",
+          folder,
           ext: name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toUpperCase() : "FILE",
         });
       }
@@ -391,6 +436,7 @@ export async function listMegaMedia({
   page = 1,
   limit = 10,
   category = "all",
+  storageApp = "all",
   search = "",
   forceRefresh = false,
   firebaseIdToken = null,
@@ -437,18 +483,30 @@ export async function listMegaMedia({
     videos: 0,
     audios: 0,
     documents: 0,
+    storage: 0,
   };
+  const storageAppsSet = new Set();
   for (const item of allItems) {
     if (counts[item.category] !== undefined) counts[item.category]++;
+    if (item.isStorage) {
+      counts.storage++;
+      if (item.storageApp) storageAppsSet.add(item.storageApp);
+    }
   }
 
   const q = String(search || "").trim().toLowerCase();
   const filtered = allItems.filter((item) => {
-    if (category && category !== "all" && item.category !== category) return false;
+    if (category === "storage") {
+      if (!item.isStorage) return false;
+      if (storageApp && storageApp !== "all" && item.storageApp !== storageApp) return false;
+    } else if (category && category !== "all" && item.category !== category) {
+      return false;
+    }
     if (!q) return true;
     return (
       item.name.toLowerCase().includes(q) ||
       item.folder.toLowerCase().includes(q) ||
+      (item.storageApp || "").toLowerCase().includes(q) ||
       item.ext.toLowerCase().includes(q)
     );
   });
@@ -462,6 +520,7 @@ export async function listMegaMedia({
     configured: true,
     account: cachedInventory.account,
     counts,
+    storageApps: Array.from(storageAppsSet).sort(),
     total: filtered.length,
     page: safePage,
     limit: safeLimit,
