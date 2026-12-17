@@ -42,6 +42,7 @@ const DEFAULT_STUN_SERVERS = [
 export default function RemoteLiveWebRtcPage() {
   const [devices, setDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const [signalError, setSignalError] = useState(null);
   const [sessionState, setSessionState] = useState("IDLE");
   const [sessionDetail, setSessionDetail] = useState("");
   const [accessibilityReady, setAccessibilityReady] = useState(false);
@@ -68,23 +69,72 @@ export default function RemoteLiveWebRtcPage() {
   const prevBytesRef = useRef({ ts: 0, bytes: 0 });
   const pointerDownRef = useRef(null);
 
-  // Discover devices from both remote_sessions & existing telemetry nodes
+  // Discover devices cleanly from both remote_sessions & device_locations, surfacing any RTDB errors
   useEffect(() => {
-    const unsubRemote = onValue(ref(database, "remote_sessions"), (snap) => {
-      const val = snap.val() || {};
-      const list = Object.entries(val).map(([id, data]) => ({
-        deviceId: id,
-        deviceModel: data?.device_model || "Android Device",
-        onlineReady: Boolean(data?.online_ready),
-        readyAt: Number(data?.ready_at || data?.updated_at || 0),
-        state: data?.state || "IDLE",
-      }));
-      list.sort((a, b) => b.readyAt - a.readyAt);
-      setDevices(list);
-      if (!selectedDeviceId && list.length > 0) {
-        setSelectedDeviceId(list[0].deviceId);
+    const remoteMap = new Map();
+    const locMap = new Map();
+
+    const syncCombinedDevices = () => {
+      const merged = new Map();
+      for (const [id, info] of locMap.entries()) {
+        merged.set(id, { ...info, webrtcReady: false });
       }
-    });
+      for (const [id, info] of remoteMap.entries()) {
+        const prev = merged.get(id) || {};
+        merged.set(id, {
+          ...prev,
+          ...info,
+          webrtcReady: Boolean(info.onlineReady),
+          readyAt: info.readyAt || prev.readyAt || 0,
+        });
+      }
+      const list = Array.from(merged.values()).sort((a, b) => (b.readyAt || 0) - (a.readyAt || 0));
+      setDevices(list);
+      setSelectedDeviceId((prev) => (prev || (list.length > 0 ? list[0].deviceId : "")));
+    };
+
+    const unsubRemote = onValue(
+      ref(database, "remote_sessions"),
+      (snap) => {
+        setSignalError(null);
+        remoteMap.clear();
+        const val = snap.val() || {};
+        for (const [id, data] of Object.entries(val)) {
+          if (!data || typeof data !== "object") continue;
+          remoteMap.set(id, {
+            deviceId: id,
+            deviceModel: data.device_model || "Android Device",
+            onlineReady: Boolean(data.online_ready),
+            readyAt: Number(data.ready_at || data.updated_at || 0),
+            state: data.state || "IDLE",
+          });
+        }
+        syncCombinedDevices();
+      },
+      (err) => {
+        setSignalError("RTDB remote_sessions error: " + err.message);
+      }
+    );
+
+    const unsubLoc = onValue(
+      ref(database, "device_locations"),
+      (snap) => {
+        locMap.clear();
+        const val = snap.val() || {};
+        for (const [id, data] of Object.entries(val)) {
+          const cur = data?.current || {};
+          locMap.set(id, {
+            deviceId: id,
+            deviceModel: cur.device_model || "Android Device",
+            onlineReady: false,
+            readyAt: Number(cur.timestamp || 0),
+            state: "IDLE",
+          });
+        }
+        syncCombinedDevices();
+      },
+      () => {}
+    );
 
     get(ref(database, "admin_config/webrtc_ice")).then((snap) => {
       const v = snap.val();
@@ -98,8 +148,9 @@ export default function RemoteLiveWebRtcPage() {
 
     return () => {
       unsubRemote();
+      unsubLoc();
     };
-  }, [selectedDeviceId]);
+  }, []);
 
   const cleanupWebRtc = useCallback(() => {
     if (heartbeatTimerRef.current) {
@@ -221,16 +272,25 @@ export default function RemoteLiveWebRtcPage() {
     };
 
     const requestId = `req_${Date.now()}`;
-    await update(ref(database, `remote_sessions/${selectedDeviceId}`), {
-      command: "START",
-      request_id: requestId,
-      requested_at: Date.now(),
-      heartbeat_at: Date.now(),
-      offer: null,
-      answer: null,
-      ice_device: null,
-      ice_viewer: null,
-    });
+    try {
+      setSignalError(null);
+      await update(ref(database, `remote_sessions/${selectedDeviceId}`), {
+        command: "START",
+        request_id: requestId,
+        requested_at: Date.now(),
+        heartbeat_at: Date.now(),
+        offer: null,
+        answer: null,
+        ice_device: null,
+        ice_viewer: null,
+      });
+    } catch (err) {
+      cleanupWebRtc();
+      setSessionState("ERROR");
+      setSessionDetail("Failed to write WebRTC start command to Firebase RTDB.");
+      setSignalError("RTDB write error on remote_sessions: " + err.message);
+      return;
+    }
 
     heartbeatTimerRef.current = setInterval(() => {
       if (selectedDeviceId) {
@@ -432,7 +492,7 @@ export default function RemoteLiveWebRtcPage() {
                 ) : (
                   devices.map((d) => (
                     <option key={d.deviceId} value={d.deviceId} className="bg-[#111b21]">
-                      {d.deviceModel} ({d.deviceId.slice(0, 8)}...)
+                      {d.deviceModel} ({d.deviceId.slice(0, 8)}...) {d.webrtcReady ? "• WebRTC Ready" : "• Sync App"}
                     </option>
                   ))
                 )}
@@ -490,6 +550,12 @@ export default function RemoteLiveWebRtcPage() {
         </div>
 
         {/* Status Info / OS Consent Notice */}
+        {signalError && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{signalError}</span>
+          </div>
+        )}
         <div className="px-3.5 py-2.5 rounded-xl bg-[#111b21] border border-[#222d34] flex flex-wrap items-center justify-between gap-2 text-xs text-[#8696a0]">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
