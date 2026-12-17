@@ -31,6 +31,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   X,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 
 const DEFAULT_STUN_SERVERS = [
@@ -61,6 +63,7 @@ export default function RemoteLiveWebRtcPage() {
   const [dcOpen, setDcOpen] = useState(false);
   const [statsInfo, setStatsInfo] = useState({ fps: 0, kbps: 0, path: "STUN/P2P" });
   const [tapRipple, setTapRipple] = useState(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Free STUN / Optional Free TURN Config Modal
   const [iceModalOpen, setIceModalOpen] = useState(false);
@@ -71,6 +74,7 @@ export default function RemoteLiveWebRtcPage() {
   const [iceSaveMsg, setIceSaveMsg] = useState("");
 
   const videoRef = useRef(null);
+  const stageContainerRef = useRef(null);
   const pcRef = useRef(null);
   const dcRef = useRef(null);
   const offerAppliedRef = useRef("");
@@ -79,6 +83,7 @@ export default function RemoteLiveWebRtcPage() {
   const statsTimerRef = useRef(null);
   const prevBytesRef = useRef({ ts: 0, bytes: 0 });
   const pointerDownRef = useRef(null);
+  const lastWheelAtRef = useRef(0);
 
   const buildRelayHeaders = useCallback(async () => {
     const headers = { "Content-Type": "application/json" };
@@ -322,6 +327,16 @@ export default function RemoteLiveWebRtcPage() {
     pcRef.current = pc;
 
     pc.ontrack = (event) => {
+      if (event.receiver) {
+        try {
+          if ("playoutDelayHint" in event.receiver) {
+            event.receiver.playoutDelayHint = 0;
+          }
+          if ("jitterBufferTarget" in event.receiver) {
+            event.receiver.jitterBufferTarget = 0;
+          }
+        } catch {}
+      }
       const stream =
         event.streams && event.streams[0]
           ? event.streams[0]
@@ -330,7 +345,7 @@ export default function RemoteLiveWebRtcPage() {
         videoRef.current.srcObject = stream;
         videoRef.current.play().catch(() => {});
       }
-      setSessionDetail("Media stream received; finalizing WebRTC ICE link...");
+      setSessionDetail("Media stream received; finalizing real-time WebRTC ICE link...");
     };
 
     pc.ondatachannel = (event) => {
@@ -574,16 +589,16 @@ export default function RemoteLiveWebRtcPage() {
     setTapRipple({ x: end.px, y: end.py, id: Date.now() });
     setTimeout(() => setTapRipple(null), 450);
 
-    if (dist > 0.04) {
+    if (dist > 0.03) {
       sendControlCommand({
         type: "swipe",
         x1: Number(start.x.toFixed(4)),
         y1: Number(start.y.toFixed(4)),
         x2: Number(end.x.toFixed(4)),
         y2: Number(end.y.toFixed(4)),
-        durationMs: Math.min(800, Math.max(180, elapsed)),
+        durationMs: Math.min(220, Math.max(85, Math.round(elapsed * 0.45))),
       });
-    } else if (elapsed > 500) {
+    } else if (elapsed > 480) {
       sendControlCommand({
         type: "long_press",
         x: Number(end.x.toFixed(4)),
@@ -597,6 +612,43 @@ export default function RemoteLiveWebRtcPage() {
       });
     }
   };
+
+  const handleVideoWheel = (e) => {
+    if (!isStreaming) return;
+    const now = Date.now();
+    if (now - lastWheelAtRef.current < 110) return;
+    lastWheelAtRef.current = now;
+    const coords = getNormalizedCoords(e) || { x: 0.5, y: 0.5 };
+    const scrollDown = e.deltaY > 0;
+    const yStart = scrollDown ? 0.68 : 0.32;
+    const yEnd = scrollDown ? 0.34 : 0.66;
+    sendControlCommand({
+      type: "swipe",
+      x1: Number(coords.x.toFixed(4)),
+      y1: yStart,
+      x2: Number(coords.x.toFixed(4)),
+      y2: yEnd,
+      durationMs: 110,
+    });
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && stageContainerRef.current) {
+        await stageContainerRef.current.requestFullscreen();
+        setIsFullscreen(true);
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   const handleSaveIceConfig = async (e) => {
     e.preventDefault();
@@ -735,19 +787,52 @@ export default function RemoteLiveWebRtcPage() {
 
         {/* Interactive Phone Screen Stage + Hardware Navigation Bar */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <div className="lg:col-span-8 rounded-2xl bg-[#0b141a] border border-[#222d34] p-3 sm:p-5 flex flex-col items-center justify-center min-h-[420px]">
-            <div className="relative inline-flex items-center justify-center rounded-2xl overflow-hidden border border-[#2a3942] bg-black shadow-2xl max-h-[72dvh]">
+          <div
+            ref={stageContainerRef}
+            className={`lg:col-span-8 rounded-2xl bg-[#0b141a] border border-[#222d34] flex flex-col items-center justify-center relative ${
+              isFullscreen ? "p-2 h-screen w-screen" : "p-1.5 sm:p-3 min-h-[78dvh]"
+            }`}
+          >
+            {isStreaming && (
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? "Exit Full Screen" : "Expand to Full Screen"}
+                className="absolute top-3 right-3 z-20 px-2.5 py-1.5 rounded-xl bg-[#111b21]/85 hover:bg-[#202c33] border border-[#2a3942] text-xs font-medium text-slate-200 flex items-center gap-1.5 backdrop-blur transition"
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Exit Full</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Full Screen</span>
+                  </>
+                )}
+              </button>
+            )}
+            <div
+              className={`relative inline-flex items-center justify-center rounded-2xl overflow-hidden border border-[#2a3942] bg-black shadow-2xl ${
+                isFullscreen ? "h-[96dvh]" : "max-h-[86dvh]"
+              }`}
+            >
               <video
                 ref={videoRef}
                 autoPlay
                 playsInline
                 muted
+                draggable={false}
                 onPlaying={() => setIsStreaming(true)}
                 onPointerDown={handlePointerDown}
                 onPointerUp={handlePointerUp}
+                onWheel={handleVideoWheel}
                 className={
                   isStreaming
-                    ? "max-h-[70dvh] w-auto object-contain select-none cursor-crosshair"
+                    ? isFullscreen
+                      ? "h-[96dvh] w-auto object-contain select-none touch-none cursor-crosshair"
+                      : "h-[84dvh] max-h-[84dvh] w-auto object-contain select-none touch-none cursor-crosshair"
                     : "w-0 h-0 opacity-0 absolute pointer-events-none"
                 }
               />
